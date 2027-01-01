@@ -10,6 +10,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import chromahub.rhythm.app.features.local.data.database.entity.PlaylistEntity
 import chromahub.rhythm.app.features.local.data.database.entity.PlaylistSongEntity
 import chromahub.rhythm.app.features.local.data.database.entity.SongEntity
@@ -22,7 +23,8 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists WHERE id = :playlistId")
     suspend fun getPlaylistById(playlistId: String): PlaylistEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // Not REPLACE: that deletes the row first, which cascades to the playlist's songs
+    @Upsert
     suspend fun insertPlaylist(playlist: PlaylistEntity)
 
     @Query("UPDATE playlists SET artworkUri = :artworkUri WHERE id = :playlistId")
@@ -68,6 +70,9 @@ interface PlaylistDao {
     // Get all song IDs inside a playlist
     @Query("SELECT songId FROM playlist_songs WHERE playlistId = :playlistId ORDER BY orderIndex ASC")
     suspend fun getSongIdsForPlaylist(playlistId: String): List<String>
+
+    @Query("SELECT * FROM playlist_songs")
+    suspend fun getAllPlaylistSongs(): List<PlaylistSongEntity>
 
     @Transaction
     suspend fun updatePlaylistSongs(playlistId: String, playlistSongs: List<PlaylistSongEntity>) {
