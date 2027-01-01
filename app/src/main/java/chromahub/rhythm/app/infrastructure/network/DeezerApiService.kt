@@ -39,7 +39,9 @@ interface DeezerApiService {
 data class DeezerSearchResponse(
     val data: List<DeezerArtist> = emptyList(),
     val total: Int = 0,
-    val next: String? = null
+    val next: String? = null,
+    // Deezer reports rate limits as HTTP 200 with an error object and no data
+    val error: Any? = null
 )
 
 data class DeezerAlbumSearchResponse(

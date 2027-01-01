@@ -708,6 +708,12 @@ class MusicRepository(context: Context) {
     internal val negativeArtistImageCache = Collections.synchronizedSet(LinkedHashSet<String>())
     internal val negativeAlbumImageCache = Collections.synchronizedSet(LinkedHashSet<String>())
     internal val negativeTrackArtworkCache = Collections.synchronizedSet(LinkedHashSet<String>())
+    // Artists the online services confirmed have no image, remembered across restarts for a week
+    private val artistImageMisses by lazy {
+        chromahub.rhythm.app.features.streaming.data.repository.DeezerArtistImageCache(
+            File(context.cacheDir, "local_artist_image_misses.json")
+        )
+    }
     
     // Rate limiting for API calls
     private val lastApiCalls = mutableMapOf<String, Long>()
@@ -2516,12 +2522,14 @@ class MusicRepository(context: Context) {
     /**
      * Fetches artist images from Deezer API for artists without images
      */
-    suspend fun fetchArtistImages(artists: List<Artist>): List<Artist> =
+    suspend fun fetchArtistImages(
+        artists: List<Artist>,
+        pass: ArtistImagePass = ArtistImagePass()
+    ): List<Artist> =
         withContext(Dispatchers.IO) {
             val updatedArtists = mutableListOf<Artist>()
             val placeholderArtists = mutableSetOf<String>()
 
-            val allSongsForLocalLookup = runCatching { loadSongs() }.getOrDefault(emptyList())
             val appSettings = AppSettings.getInstance(context)
             val groupByAlbumArtist = appSettings.groupByAlbumArtist.value
             val preloadedCharDelimiters: List<String> = if (appSettings.artistSeparatorEnabled.value) {
@@ -2569,10 +2577,14 @@ class MusicRepository(context: Context) {
                         }
 
                         // Check music-library folders for artist.jpg / band.jpg style images.
+                        val songIndex = pass.songIndex ?: LocalArtistSongIndex(
+                            songs = runCatching { loadSongs() }.getOrDefault(emptyList()),
+                            groupByAlbumArtist = groupByAlbumArtist,
+                            splitArtistNames = { splitArtistNames(it, preloadedCharDelimiters) }
+                        ).also { pass.songIndex = it }
                         val localFolderImage = findArtistImageInLibraryFolders(
                             artistName = artist.name,
-                            songs = allSongsForLocalLookup,
-                            groupByAlbumArtist = groupByAlbumArtist,
+                            candidateSongs = songIndex.songsFor(artist.name),
                             preloadedCharDelimiters = preloadedCharDelimiters
                         )
                         if (localFolderImage != null) {
@@ -2620,8 +2632,16 @@ class MusicRepository(context: Context) {
                         continue
                     }
 
+                    val ytMusicEnabled = NetworkClient.isYTMusicApiEnabled()
+                    val missKey = if (ytMusicEnabled) "$artistKey|ytmusic" else artistKey
+                    val isRememberedMiss = !pass.ignoreRememberedMisses && artistImageMisses.get(missKey) != null
+                    var deezerAnswered = false
+                    var ytMusicAnswered = false
+
                     // Only try online fetch if network is available and Deezer API is enabled
-                    if (isNetworkAvailable() && NetworkClient.isDeezerApiEnabled() && deezerApiService != null) {
+                    if (isRememberedMiss) {
+                        Log.d(TAG, "Artist ${artist.name} recently had no image online, skipping online lookup")
+                    } else if (isNetworkAvailable() && NetworkClient.isDeezerApiEnabled() && deezerApiService != null) {
                         Log.d(TAG, "Searching for artist on Deezer: ${artist.name}")
                         
                         // Intelligent delay based on API and previous request timing
@@ -2630,12 +2650,15 @@ class MusicRepository(context: Context) {
                             delay(apiDelay)
                         }
                         updateLastApiCall("deezer", System.currentTimeMillis())
+                        pass.networkRequested = true
                         
                         try {
                             var deezerArtist: DeezerArtist? = null
+                            var deezerError = false
                             
                             // First attempt: exact artist name with fuzzy matching
                             var searchResponse = deezerApiService.searchArtists(artist.name)
+                            deezerError = deezerError || searchResponse.error != null
                             deezerArtist = findBestMatch(searchResponse.data, artist.name)
                             
                             // Second attempt: try with cleaned artist name if first failed
@@ -2651,6 +2674,7 @@ class MusicRepository(context: Context) {
                                 if (cleanedName.isNotEmpty() && cleanedName != artist.name) {
                                     Log.d(TAG, "Retrying Deezer search with cleaned name: $cleanedName")
                                     searchResponse = deezerApiService.searchArtists(cleanedName)
+                                    deezerError = deezerError || searchResponse.error != null
                                     deezerArtist = findBestMatch(searchResponse.data, artist.name)
                                 }
                             }
@@ -2661,6 +2685,7 @@ class MusicRepository(context: Context) {
                                 if (firstWord.isNotEmpty() && firstWord.length > 2) {
                                     Log.d(TAG, "Retrying Deezer search with first word: $firstWord")
                                     searchResponse = deezerApiService.searchArtists(firstWord)
+                                    deezerError = deezerError || searchResponse.error != null
                                     deezerArtist = findBestMatch(searchResponse.data, artist.name)
                                 }
                             }
@@ -2688,6 +2713,7 @@ class MusicRepository(context: Context) {
                             } else {
                                 Log.d(TAG, "No Deezer artist found for: ${artist.name}")
                             }
+                            deezerAnswered = !deezerError
                         } catch (e: Exception) {
                             Log.w(TAG, "Deezer lookup failed for ${artist.name}: ${e.message}")
                         }
@@ -2699,9 +2725,10 @@ class MusicRepository(context: Context) {
                     }
 
                     // -------- YouTube Music fallback (right after Deezer fails) --------
-                    if (NetworkClient.isYTMusicApiEnabled() && ytmusicApiService != null) {
+                    if (!isRememberedMiss && ytMusicEnabled && ytmusicApiService != null) {
                         try {
                             Log.d(TAG, "Trying YTMusic for artist: ${artist.name}")
+                            pass.networkRequested = true
                             
                         // Create search request for artist
                         val searchRequest = YTMusicSearchRequest(
@@ -2730,6 +2757,7 @@ class MusicRepository(context: Context) {
                                     browseId = browseId
                                 )
                                 val artistResponse = ytmusicApiService.getArtist(request = browseRequest)
+                                ytMusicAnswered = artistResponse.isSuccessful
                                 if (artistResponse.isSuccessful) {
                                     val detailedImageUrl = artistResponse.body()?.extractArtistThumbnail()
                                     if (!detailedImageUrl.isNullOrEmpty()) {
@@ -2741,11 +2769,17 @@ class MusicRepository(context: Context) {
                                         continue
                                     }
                                 }
+                            } else {
+                                ytMusicAnswered = true
                             }
                         }
                         } catch (e: Exception) {
                             Log.w(TAG, "YTMusic fallback failed for ${artist.name}: ${e.message}")
                         }
+                    }
+
+                    if (isConfirmedArtistImageMiss(deezerAnswered, ytMusicEnabled, ytMusicAnswered)) {
+                        artistImageMisses.put(missKey, null)
                     }
 
                     // If we get here, generate a placeholder image
@@ -2779,6 +2813,8 @@ class MusicRepository(context: Context) {
                     }
                 }
             }
+
+            artistImageMisses.flush()
 
             // Persist the updated artists to the Room database cache
             try {
@@ -5868,36 +5904,18 @@ class MusicRepository(context: Context) {
      */
     private fun findArtistImageInLibraryFolders(
         artistName: String,
-        songs: List<Song>,
-        groupByAlbumArtist: Boolean,
+        candidateSongs: List<Song>,
         preloadedCharDelimiters: List<String>
     ): Uri? {
-        if (artistName.isBlank() || songs.isEmpty()) return null
+        if (artistName.isBlank() || candidateSongs.isEmpty()) return null
 
         val normalizedArtistName = artistName.trim()
-        val candidateSongs = songs.filter { song ->
-            val explicitAlbumArtist = song.albumArtist?.trim().orEmpty()
-            val names = if (groupByAlbumArtist) {
-                if (explicitAlbumArtist.isNotBlank() && !explicitAlbumArtist.equals("<unknown>", ignoreCase = true)) {
-                    splitArtistNames(explicitAlbumArtist, preloadedCharDelimiters)
-                } else {
-                    splitArtistNames(song.artist, preloadedCharDelimiters)
-                }
-            } else {
-                splitArtistNames(song.artist, preloadedCharDelimiters)
-            }
-
-            names.any { it.equals(normalizedArtistName, ignoreCase = true) }
-        }
-
-        if (candidateSongs.isEmpty()) return null
-
         val candidateDirs = linkedSetOf<File>()
-        candidateSongs.forEach { song ->
-            val songPath = getFilePathFromUri(song.uri) ?: return@forEach
-            val songFile = File(songPath)
-            val albumDir = songFile.parentFile ?: return@forEach
-
+        val songsWithAlbumDir = candidateSongs.mapNotNull { song ->
+            val songPath = song.path?.takeIf { it.isNotBlank() } ?: getFilePathFromUri(song.uri)
+            songPath?.let { File(it).parentFile }?.let { albumDir -> song to albumDir }
+        }
+        songsWithAlbumDir.forEach { (_, albumDir) ->
             candidateDirs.add(albumDir)
             albumDir.parentFile?.let { candidateDirs.add(it) }
             albumDir.parentFile?.parentFile?.let { candidateDirs.add(it) }
@@ -5913,7 +5931,7 @@ class MusicRepository(context: Context) {
             if (files.isEmpty()) continue
 
             val byLowerName = files
-                .filter { it.isFile }
+                .filter { it.name.lowercase(Locale.ROOT) in artistSpecificNames && it.isFile }
                 .associateBy { it.name.lowercase(Locale.ROOT) }
 
             for (specificName in artistSpecificNames) {
@@ -5934,11 +5952,8 @@ class MusicRepository(context: Context) {
         )
 
         for (dir in candidateDirs) {
-            val isHostArtistForDir = dir.name.equals(normalizedArtistName, ignoreCase = true) || candidateSongs.any { song ->
-                val songPath = getFilePathFromUri(song.uri) ?: return@any false
-                val songFile = File(songPath)
-                val albumDir = songFile.parentFile
-                val isUnderDir = albumDir == dir || albumDir?.parentFile == dir || albumDir?.parentFile?.parentFile == dir
+            val isHostArtistForDir = dir.name.equals(normalizedArtistName, ignoreCase = true) || songsWithAlbumDir.any { (song, albumDir) ->
+                val isUnderDir = albumDir == dir || albumDir.parentFile == dir || albumDir.parentFile?.parentFile == dir
                 if (!isUnderDir) return@any false
 
                 val explicitAlbumArtist = song.albumArtist?.trim().orEmpty()
@@ -5958,7 +5973,7 @@ class MusicRepository(context: Context) {
             if (files.isEmpty()) continue
 
             val byLowerName = files
-                .filter { it.isFile }
+                .filter { it.name.lowercase(Locale.ROOT) in preferredGenericNames && it.isFile }
                 .associateBy { it.name.lowercase(Locale.ROOT) }
 
             for (preferred in preferredGenericNames) {
@@ -6123,6 +6138,7 @@ class MusicRepository(context: Context) {
             }
             genrePrefs.edit { clear() }
             libraryScanPrefs.edit { clear() }
+            artistImageMisses.clear()
             clearInMemoryCaches()
             Log.i(TAG, "Invalidated Room + metadata caches for forced full media rescan")
         } catch (e: Exception) {

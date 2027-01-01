@@ -57,6 +57,15 @@ object ImageUtils {
                 }
             }
             
+            // Create a unique filename based on name and size
+            val filename = "placeholder_${safeName.hashCode()}_${size}.png"
+            val file = File(cacheDir, filename)
+            
+            // Check if file already exists
+            if (file.exists()) {
+                return file.toUri()
+            }
+            
             val letter = safeName.firstOrNull()?.uppercase() ?: "?"
             val color = getColorForName(safeName)
             
@@ -86,15 +95,6 @@ object ImageUtils {
             val y = size / 2f + textBounds.height() / 2f - textBounds.bottom
             
             canvas.drawText(letter, x, y, paint)
-            
-            // Create a unique filename based on name and size
-            val filename = "placeholder_${safeName.hashCode()}_${size}.png"
-            val file = File(cacheDir, filename)
-            
-            // Check if file already exists
-            if (file.exists()) {
-                return file.toUri()
-            }
             
             // Save to cache
             FileOutputStream(file).use { out ->
