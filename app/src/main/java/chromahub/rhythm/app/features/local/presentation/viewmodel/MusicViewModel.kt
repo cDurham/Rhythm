@@ -21,6 +21,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
 import chromahub.rhythm.app.core.domain.backup.BackupPayload
+import chromahub.rhythm.app.core.domain.library.LibraryFilterPolicy
 import chromahub.rhythm.app.core.domain.playlist.PlaylistDeletionTracker
 import chromahub.rhythm.app.infrastructure.service.player.MissingLocalMediaClassifier
 import chromahub.rhythm.app.shared.data.model.AutoEQDatabase
@@ -1719,12 +1720,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // Poll with small delays until filteredSongs has data or timeout
         val startTime = System.currentTimeMillis()
         val timeoutMs = 5000L
-        while (filteredSongs.value.isEmpty() && (System.currentTimeMillis() - startTime) < timeoutMs) {
+        val filterHidesEverything = LibraryFilterPolicy.hidesEverything(
+            mediaScanMode = appSettings.mediaScanMode.value,
+            whitelistedSongs = appSettings.whitelistedSongs.value,
+            whitelistedFolders = appSettings.whitelistedFolders.value
+        )
+        while (!filterHidesEverything && filteredSongs.value.isEmpty() && (System.currentTimeMillis() - startTime) < timeoutMs) {
             delay(50) // Small delay to allow flow to compute
         }
         
         val filteredCount = filteredSongs.value.size
-        if (filteredCount == 0 && _songs.value.isNotEmpty()) {
+        if (filteredCount == 0 && !filterHidesEverything && _songs.value.isNotEmpty()) {
             Log.w(TAG, "Timeout waiting for filteredSongs (${System.currentTimeMillis() - startTime}ms), using songs directly")
         } else {
             Log.d(TAG, "filteredSongs ready with $filteredCount songs in ${System.currentTimeMillis() - startTime}ms")
