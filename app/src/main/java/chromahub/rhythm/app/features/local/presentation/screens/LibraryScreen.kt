@@ -587,9 +587,10 @@ fun LibraryScreen(
     }
 
     val effectiveCategory = if (showLibraryFilterChips) selectedCategory else "All"
-    val filteredSongsOrNull by rememberOffMain<List<Song>?>(null, preparedSongsOrNull, effectiveCategory, streamingDownloadedSongIds) {
+    val songsInCategory by rememberOffMain<List<Song>?>(null, preparedSongsOrNull, effectiveCategory, streamingDownloadedSongIds) {
         preparedSongsOrNull?.let { filterSongsByCategory(it, effectiveCategory, streamingDownloadedSongIds) }
     }
+    val filteredSongsOrNull = if (effectiveCategory == "All") preparedSongsOrNull else songsInCategory
     val filteredSongs = filteredSongsOrNull.orEmpty()
 
     val likedSongsOrNull by rememberOffMain<List<Song>?>(null, preparedSongsOrNull, favoriteSongs) {
@@ -629,12 +630,13 @@ fun LibraryScreen(
 
     val artistSeparatorEnabled by appSettings.artistSeparatorEnabled.collectAsState()
     val artistSeparatorDelimiters by appSettings.artistSeparatorDelimiters.collectAsState()
-    val albumArtistsOrNull by rememberOffMain<List<Artist>?>(null, preparedSongsOrNull, artists, artistSeparatorEnabled, artistSeparatorDelimiters) {
+    val showAlbumArtists = "ALBUM_ARTISTS" in visibleTabIds
+    val albumArtistsOrNull by rememberOffMain<List<Artist>?>(null, preparedSongsOrNull, showAlbumArtists, artists, artistSeparatorEnabled, artistSeparatorDelimiters) {
+        val librarySongs = preparedSongsOrNull.takeIf { showAlbumArtists } ?: return@rememberOffMain null
         val delimitersStr = if (artistSeparatorEnabled) artistSeparatorDelimiters else ""
         val artistSongsMap = java.util.HashMap<String, MutableList<Song>>()
         val artistAlbumsMap = java.util.HashMap<String, java.util.HashSet<String>>()
         val artistNameMap = java.util.HashMap<String, String>()
-        val librarySongs = preparedSongsOrNull ?: return@rememberOffMain null
         for (song in librarySongs) {
             val albumArtistName = song.albumArtist?.trim().orEmpty()
             val artistField = if (albumArtistName.isNotBlank() && !albumArtistName.equals("<unknown>", ignoreCase = true)) albumArtistName else song.artist
@@ -2619,10 +2621,6 @@ fun SingleCardSongsContent(
     val selectedSongs = multiSelectionState?.selectedSongs?.collectAsState()?.value ?: emptyList()
     var songForOverflow by remember { mutableStateOf<Song?>(null) }
     
-    val preparedSongs by rememberOffMain(emptyList<Song>(), songs) {
-        songs.distinctBy { "${it.id}_${it.uri}" }
-    }
-    
     val splitArtistNames: (String) -> List<String> = remember {
         { artistName ->
             val libAppSettings = AppSettings.getInstance(context)
@@ -2701,12 +2699,12 @@ fun SingleCardSongsContent(
         }
     }
     
-    if (isResultPending(songs, preparedSongs, isPending)) {
+    if (isPending) {
         SongsLoadingState()
         return
     }
 
-    if (preparedSongs.isEmpty()) {
+    if (songs.isEmpty()) {
         EmptyState(
             message = emptyMessage ?: context.getString(R.string.library_no_songs),
             subtitle = emptySubtitle ?: context.getString(R.string.library_start_collection),
@@ -2724,7 +2722,7 @@ fun SingleCardSongsContent(
             )
             chromahub.rhythm.app.shared.presentation.components.common.KeepUnscrolledListAtTop(
                 listState = listState,
-                rows = preparedSongs
+                rows = songs
             )
             val dragToSelectState = chromahub.rhythm.app.shared.presentation.components.common.rememberDragToSelectState<Song>()
             var dragBaselineIds by remember { mutableStateOf(selectedSongIds) }
@@ -2743,11 +2741,11 @@ fun SingleCardSongsContent(
                             m.dragToSelect(
                                 listState = listState,
                                 state = dragToSelectState,
-                                itemCount = preparedSongs.size,
-                                itemAt = { idx -> preparedSongs.getOrNull(idx) },
+                                itemCount = songs.size,
+                                itemAt = { idx -> songs.getOrNull(idx) },
                                 onDragRange = { range, select ->
                                     multiSelectionState.applyDragRange(
-                                        items = preparedSongs,
+                                        items = songs,
                                         range = range,
                                         select = select,
                                         baselineIds = dragBaselineIds
@@ -2765,14 +2763,14 @@ fun SingleCardSongsContent(
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 itemsIndexed(
-                    items = preparedSongs,
+                    items = songs,
                     key = { _, song -> "song_${song.id}_${song.uri}" },
                     contentType = { _, _ -> "song" }
                 ) { index, song ->
                     AnimateIn(modifier = Modifier.animateItem()) {
                         val isSelected = selectedSongIds.contains(song.id)
                         val selectionIndex = multiSelectionState?.getSelectionIndex(song.id)
-                        val rowShape = groupedLibraryItemShape(index, preparedSongs.size)
+                        val rowShape = groupedLibraryItemShape(index, songs.size)
                         
                         chromahub.rhythm.app.shared.presentation.components.common.SwipeToQueueBox(
                             onSwipe = if (!isSelectionMode && songSwipeEnabled) {
@@ -2804,9 +2802,9 @@ fun SingleCardSongsContent(
                                 if (isSelectionMode) {
                                     onSongSelectionToggle(song)
                                 } else {
-                                    val songIndex = preparedSongs.indexOf(song)
+                                    val songIndex = songs.indexOf(song)
                                     if (songIndex >= 0) {
-                                        onPlayQueueFromIndex(preparedSongs, songIndex)
+                                        onPlayQueueFromIndex(songs, songIndex)
                                     } else {
                                         onSongClick(song)
                                     }
@@ -2883,10 +2881,10 @@ fun SingleCardSongsContent(
                 }
             }
 
-            val songFastScrollLabelProvider = remember(preparedSongs, sortOrder) {
+            val songFastScrollLabelProvider = remember(songs, sortOrder) {
                 { index: Int ->
                     songFastScrollLabel(
-                        song = preparedSongs.getOrNull(index),
+                        song = songs.getOrNull(index),
                         sortOrder = sortOrder
                     )
                 }
@@ -2910,9 +2908,9 @@ fun SingleCardSongsContent(
             song = targetSong,
             onDismiss = { songForOverflow = null },
             onPlay = {
-                val songIndex = preparedSongs.indexOfFirst { it.id == targetSong.id }
+                val songIndex = songs.indexOfFirst { it.id == targetSong.id }
                 if (songIndex >= 0) {
-                    onPlayQueueFromIndex(preparedSongs, songIndex)
+                    onPlayQueueFromIndex(songs, songIndex)
                 } else {
                     onSongClick(targetSong)
                 }
