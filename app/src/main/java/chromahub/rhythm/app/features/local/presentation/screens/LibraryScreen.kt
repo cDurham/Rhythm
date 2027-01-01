@@ -176,6 +176,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.derivedStateOf
+import chromahub.rhythm.app.util.isResultPending
 import chromahub.rhythm.app.util.rememberOffMain
 import chromahub.rhythm.app.util.sortedByLowercase
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -556,7 +557,8 @@ fun LibraryScreen(
     }
     val breadcrumbScrollState = rememberLazyListState()
 
-    val preparedSongs by rememberOffMain(emptyList<Song>(), songs, sortOrder) {
+    // null until the first result: an empty list means there really are no songs.
+    val preparedSongsOrNull by rememberOffMain<List<Song>?>(null, songs, sortOrder) {
         val sortedSongs = when (sortOrder) {
             MusicViewModel.SortOrder.TITLE_ASC -> songs.sortedByLowercase { it.title }
             MusicViewModel.SortOrder.TITLE_DESC -> songs.sortedByLowercase(descending = true) { it.title }
@@ -575,6 +577,7 @@ fun LibraryScreen(
         }
         sortedSongs.distinctBy { "${it.id}_${it.uri}" }
     }
+    val preparedSongs = preparedSongsOrNull.orEmpty()
 
     val categories by rememberOffMain(listOf("All"), preparedSongs, streamingDownloadedSongIds, isStreamingMode, unifiedLibraryEnabled) {
         calculateSongCategories(
@@ -584,13 +587,15 @@ fun LibraryScreen(
     }
 
     val effectiveCategory = if (showLibraryFilterChips) selectedCategory else "All"
-    val filteredSongs by rememberOffMain(emptyList<Song>(), preparedSongs, effectiveCategory, streamingDownloadedSongIds) {
-        filterSongsByCategory(preparedSongs, effectiveCategory, streamingDownloadedSongIds)
+    val filteredSongsOrNull by rememberOffMain<List<Song>?>(null, preparedSongsOrNull, effectiveCategory, streamingDownloadedSongIds) {
+        preparedSongsOrNull?.let { filterSongsByCategory(it, effectiveCategory, streamingDownloadedSongIds) }
     }
+    val filteredSongs = filteredSongsOrNull.orEmpty()
 
-    val likedSongs by rememberOffMain(emptyList<Song>(), preparedSongs, favoriteSongs) {
-        preparedSongs.filter { it.id in favoriteSongs }
+    val likedSongsOrNull by rememberOffMain<List<Song>?>(null, preparedSongsOrNull, favoriteSongs) {
+        preparedSongsOrNull?.filter { it.id in favoriteSongs }
     }
+    val likedSongs = likedSongsOrNull.orEmpty()
 
     val sortedAlbums by rememberOffMain(emptyList<Album>(), albums, sortOrder) {
         when (sortOrder) {
@@ -624,12 +629,13 @@ fun LibraryScreen(
 
     val artistSeparatorEnabled by appSettings.artistSeparatorEnabled.collectAsState()
     val artistSeparatorDelimiters by appSettings.artistSeparatorDelimiters.collectAsState()
-    val albumArtists by rememberOffMain(emptyList<Artist>(), preparedSongs, artists, artistSeparatorEnabled, artistSeparatorDelimiters) {
+    val albumArtistsOrNull by rememberOffMain<List<Artist>?>(null, preparedSongsOrNull, artists, artistSeparatorEnabled, artistSeparatorDelimiters) {
         val delimitersStr = if (artistSeparatorEnabled) artistSeparatorDelimiters else ""
         val artistSongsMap = java.util.HashMap<String, MutableList<Song>>()
         val artistAlbumsMap = java.util.HashMap<String, java.util.HashSet<String>>()
         val artistNameMap = java.util.HashMap<String, String>()
-        for (song in preparedSongs) {
+        val librarySongs = preparedSongsOrNull ?: return@rememberOffMain null
+        for (song in librarySongs) {
             val albumArtistName = song.albumArtist?.trim().orEmpty()
             val artistField = if (albumArtistName.isNotBlank() && !albumArtistName.equals("<unknown>", ignoreCase = true)) albumArtistName else song.artist
             val names = ArtistSeparator.splitArtistNames(artistField, delimitersStr, artistSeparatorEnabled)
@@ -656,8 +662,9 @@ fun LibraryScreen(
             )
         }
     }
-    val sortedAlbumArtists by rememberOffMain(emptyList<Artist>(), albumArtists, artistSortOption) {
-        val baseList = albumArtists.distinctBy { it.id }
+    val albumArtists = albumArtistsOrNull.orEmpty()
+    val sortedAlbumArtistsOrNull by rememberOffMain<List<Artist>?>(null, albumArtistsOrNull, artistSortOption) {
+        val baseList = albumArtistsOrNull?.distinctBy { it.id } ?: return@rememberOffMain null
         when (artistSortOption) {
             ArtistSortOption.NAME_ASC -> baseList.sortedBy { it.name.lowercase() }
             ArtistSortOption.NAME_DESC -> baseList.sortedByDescending { it.name.lowercase() }
@@ -665,6 +672,7 @@ fun LibraryScreen(
             ArtistSortOption.ALBUM_COUNT_DESC -> baseList.sortedByDescending { it.numberOfAlbums }
         }
     }
+    val sortedAlbumArtists = sortedAlbumArtistsOrNull.orEmpty()
     
     val topAppBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
@@ -1876,6 +1884,7 @@ fun LibraryScreen(
                                     "SONGS" -> {
                                         SingleCardSongsContent(
                                         songs = filteredSongs,
+                                        isPending = filteredSongsOrNull == null,
                                         paginatedSongs = musicViewModel.paginatedSongs,
                                         listState = songsListState,
                                         albums = albums,
@@ -1940,6 +1949,7 @@ fun LibraryScreen(
                                     }
                                     "LIKED" -> SingleCardSongsContent(
                                         songs = likedSongs,
+                                        isPending = likedSongsOrNull == null,
                                         paginatedSongs = musicViewModel.paginatedSongs,
                                         listState = likedSongsListState,
                                         albums = albums,
@@ -2021,6 +2031,7 @@ fun LibraryScreen(
                                     "ALBUMS" -> {
                                         SingleCardAlbumsContent(
                                             albums = sortedAlbums,
+                                            isPending = isResultPending(albums, sortedAlbums),
                                             onAlbumClick = onAlbumClick,
                                             listState = albumsListState,
                                             gridState = albumsGridState,
@@ -2052,6 +2063,7 @@ fun LibraryScreen(
                                     )
                                     "ALBUM_ARTISTS" -> SingleCardArtistsContent(
                                         artists = sortedAlbumArtists,
+                                        isPending = sortedAlbumArtistsOrNull == null,
                                         onArtistClick = { artist ->
                                             onNavigateToArtist(artist)
                                         },
@@ -2067,6 +2079,7 @@ fun LibraryScreen(
                                     )
                                     "DATES" -> YearGroupedSongsContent(
                                     songs = filteredSongs,
+                                    isPending = filteredSongsOrNull == null,
                                     albums = albums,
                                     listState = datesListState,
                                     onSongClick = onSongClick,
@@ -2550,6 +2563,7 @@ fun LibraryScreen(
 @Composable
 fun SingleCardSongsContent(
     songs: List<Song>,
+    isPending: Boolean = false,
     paginatedSongs: kotlinx.coroutines.flow.Flow<androidx.paging.PagingData<Song>>? = null,
     listState: LazyListState = rememberLazyListState(),
     albums: List<Album> = emptyList(),
@@ -2605,7 +2619,6 @@ fun SingleCardSongsContent(
     val selectedSongs = multiSelectionState?.selectedSongs?.collectAsState()?.value ?: emptyList()
     var songForOverflow by remember { mutableStateOf<Song?>(null) }
     
-    val isLoading = false
     val preparedSongs by rememberOffMain(emptyList<Song>(), songs) {
         songs.distinctBy { "${it.id}_${it.uri}" }
     }
@@ -2688,25 +2701,8 @@ fun SingleCardSongsContent(
         }
     }
     
-    if (isLoading && preparedSongs.isEmpty()) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                ContentLoadingIndicator(
-                    modifier = Modifier.size(48.dp)
-                )
-                Text(
-                    text = context.getString(R.string.library_loading_songs),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+    if (isResultPending(songs, preparedSongs, isPending)) {
+        SongsLoadingState()
         return
     }
 
@@ -2975,6 +2971,28 @@ fun SingleCardSongsContent(
 }
 
 @Composable
+private fun SongsLoadingState() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            ContentLoadingIndicator(
+                modifier = Modifier.size(48.dp)
+            )
+            Text(
+                text = stringResource(R.string.library_loading_songs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 fun SingleCardPlaylistsContent(
     playlists: List<Playlist>,
     onPlaylistClick: (Playlist) -> Unit,
@@ -3188,6 +3206,7 @@ fun SingleCardPlaylistsContent(
 @Composable
 fun SingleCardAlbumsContent(
     albums: List<Album>,
+    isPending: Boolean = false,
     onAlbumClick: (Album) -> Unit,
     listState: LazyListState = rememberLazyListState(),
     gridState: LazyGridState = rememberLazyGridState(),
@@ -3216,7 +3235,7 @@ fun SingleCardAlbumsContent(
         isLoading = false
     }
     
-    if (isLoading && preparedAlbums.isEmpty()) {
+    if ((isLoading && preparedAlbums.isEmpty()) || isResultPending(albums, preparedAlbums, isPending)) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -5211,6 +5230,7 @@ fun AlbumGridItem(
 @Composable
 fun SingleCardArtistsContent(
     artists: List<Artist>,
+    isPending: Boolean = false,
     onArtistClick: (Artist) -> Unit,
     haptics: androidx.compose.ui.hapticfeedback.HapticFeedback,
     onPlayQueue: (List<Song>) -> Unit = { _ -> },
@@ -5260,7 +5280,7 @@ fun SingleCardArtistsContent(
     
     val isGridView = artistViewType == ArtistViewType.GRID
     
-    if (isLoading && sortedArtists.isEmpty()) {
+    if ((isLoading && sortedArtists.isEmpty()) || isResultPending(artists, sortedArtists, isPending)) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -7102,6 +7122,7 @@ fun filterSongsByCategory(
 @Composable
 fun YearGroupedSongsContent(
     songs: List<Song>,
+    isPending: Boolean = false,
     albums: List<Album> = emptyList(),
     listState: LazyListState = rememberLazyListState(),
     onSongClick: (Song) -> Unit,
@@ -7167,6 +7188,11 @@ fun YearGroupedSongsContent(
             val label = year?.toString() ?: context.getString(R.string.library_unknown_year)
             label to sortedSongs
         }
+    }
+
+    if (isResultPending(songs, songsByYear, isPending)) {
+        SongsLoadingState()
+        return
     }
 
     if (songsByYear.isEmpty()) {
