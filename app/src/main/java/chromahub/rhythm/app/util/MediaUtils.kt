@@ -130,6 +130,8 @@ object MediaUtils {
     private const val ART_L2_DIR = "rhythm_art_l2"
     private const val ART_L2_MAX_BYTES = 32L * 1024 * 1024
     private const val ART_L2_MAX_FILES = 400
+    private const val NO_TAG_ART_DIR = "none"
+    private const val NO_TAG_ART_MAX_FILES = 5000
 
     private val rawArtworkCacheLock = Any()
     private var rawArtworkCacheBytes = 0L
@@ -291,6 +293,32 @@ object MediaUtils {
             }
             if (artL2WriteCounter.incrementAndGet() % 32 == 0) {
                 pruneArtworkDiskCache(baseCacheDir)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun noTagArtworkMarker(baseCacheDir: File, l2Key: String): File =
+        File(File(artworkL2Dir(baseCacheDir), NO_TAG_ART_DIR), l2Key)
+
+    internal fun isKnownWithoutTagArtwork(baseCacheDir: File, l2Key: String): Boolean = try {
+        noTagArtworkMarker(baseCacheDir, l2Key).isFile
+    } catch (_: Exception) {
+        false
+    }
+
+    internal fun rememberWithoutTagArtwork(
+        baseCacheDir: File,
+        l2Key: String,
+        maxFiles: Int = NO_TAG_ART_MAX_FILES
+    ) {
+        try {
+            if (!artL2FileNameRegex.matches(l2Key)) return
+            val marker = noTagArtworkMarker(baseCacheDir, l2Key)
+            val dir = marker.parentFile ?: return
+            if (!dir.exists() && !dir.mkdirs()) return
+            if (marker.createNewFile() && (dir.list()?.size ?: 0) > maxFiles) {
+                dir.listFiles()?.forEach { if (it != marker) it.delete() }
             }
         } catch (_: Exception) {
         }
@@ -2895,12 +2923,16 @@ object MediaUtils {
         }
 
         try {
-            if (resolvedFilePath != null) {
+            val noTagArtKnown = cacheKey != null &&
+                isKnownWithoutTagArtwork(context.cacheDir, l2KeyForFile(cacheKey))
+            var tagsRead = false
+            if (!noTagArtKnown && resolvedFilePath != null) {
                 try {
                     val file = File(resolvedFilePath)
                     if (file.exists() && file.canRead()) {
                         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                             val metadata = TagLib.getMetadata(fd.detachFd())
+                            tagsRead = metadata != null
                             val pictures = metadata?.pictures
                             if (!pictures.isNullOrEmpty()) {
                                 val firstPic = pictures.firstOrNull { it.pictureType.equals("Front Cover", ignoreCase = true) } ?: pictures.first()
@@ -2915,7 +2947,7 @@ object MediaUtils {
                 }
             }
 
-            if (embeddedArt == null || embeddedArt.isEmpty()) {
+            if (!noTagArtKnown && (embeddedArt == null || embeddedArt.isEmpty())) {
                 var retriever: MediaMetadataRetriever? = null
                 try {
                     retriever = MediaMetadataRetriever()
@@ -2933,7 +2965,7 @@ object MediaUtils {
                 }
             }
 
-            if ((embeddedArt == null || embeddedArt.isEmpty()) && resolvedFilePath != null) {
+            if (!noTagArtKnown && (embeddedArt == null || embeddedArt.isEmpty()) && resolvedFilePath != null) {
                 try {
                     val file = File(resolvedFilePath)
                     if (file.exists() && isSupportedByJaudiotagger(file.extension)) {
@@ -2948,6 +2980,11 @@ object MediaUtils {
                     }
                 } catch (_: Exception) {
                 }
+            }
+
+            // Only after the tags were readable, so a file that failed to open is tried again.
+            if (tagsRead && !fromTag && cacheKey != null) {
+                rememberWithoutTagArtwork(context.cacheDir, l2KeyForFile(cacheKey))
             }
 
             if ((embeddedArt == null || embeddedArt.isEmpty()) && resolvedFilePath != null) {
