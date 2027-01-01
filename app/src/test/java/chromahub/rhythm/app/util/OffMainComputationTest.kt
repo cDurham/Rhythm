@@ -6,6 +6,8 @@
 package chromahub.rhythm.app.util
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
@@ -66,5 +68,17 @@ class OffMainComputationTest {
         val expected = largeList.sortedBy { it.title.lowercase() }
         val actual = largeList.sortedByLowercase { it.title }
         assertEquals(expected, actual)
+    }
+
+    @Test
+    fun testIsResultPending_onlyWhileAnEmptyResultIsStillBeingComputed() {
+        val songs = listOf("song")
+        val none = emptyList<String>()
+
+        assertTrue(isResultPending(input = none, result = none, inputPending = true))
+        assertTrue(isResultPending(input = songs, result = none))
+        assertFalse(isResultPending(input = none, result = none))
+        assertFalse(isResultPending(input = songs, result = songs))
+        assertFalse(isResultPending(input = none, result = songs, inputPending = true))
     }
 }
