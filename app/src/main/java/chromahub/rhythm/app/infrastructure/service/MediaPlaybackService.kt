@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import android.media.AudioDeviceInfo
@@ -140,6 +143,7 @@ class MediaPlaybackService : MediaLibraryService(), Player.Listener {
     private var fadeOutEnabled: Boolean = true
     private var pauseOnlyEnabled: Boolean = false
     private var lastVolumeExtendTimeMs: Long = 0L
+    private var postedSleepTimerNotification: SleepTimerNotificationPolicy.PostKey? = null
     private var pausedByZeroVolume: Boolean = false
     
     // Audio effects (for equalizer integration)
@@ -769,6 +773,11 @@ class MediaPlaybackService : MediaLibraryService(), Player.Listener {
                     Triple(showFav, showShuffle, showRepeat)
                 }.collect {
                     updateCustomLayoutSmart()
+                }
+            }
+            serviceScope.launch {
+                RhythmApplication.isUiForeground.collect { foreground ->
+                    if (foreground && isSleepTimerActive()) broadcastSleepTimerStatus()
                 }
             }
 
@@ -4020,7 +4029,7 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
                         delay(1000)
                         remainingTime = durationMs - (System.currentTimeMillis() - localStartTime)
                         if (remainingTime <= 0) break
-                        broadcastSleepTimerStatus()
+                        onSleepTimerTick()
                     }
 
                     val originalVolume = player.volume
@@ -4034,7 +4043,7 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
                         player.volume = volume
                         delay(fadeInterval)
                         if (i % 10 == 0) {
-                            broadcastSleepTimerStatus()
+                            onSleepTimerTick()
                         }
                     }
                 } else {
@@ -4043,7 +4052,7 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
                         delay(1000)
                         remainingTime = durationMs - (System.currentTimeMillis() - localStartTime)
                         if (remainingTime <= 0) break
-                        broadcastSleepTimerStatus()
+                        onSleepTimerTick()
                     }
                 }
 
@@ -4160,10 +4169,21 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
             setPackage(packageName)
         }
         sendBroadcast(intent)
+        refreshSleepTimerNotification()
+    }
 
-        if (timerActive && sleepTimerDurationMs > 0L) {
+    private fun onSleepTimerTick() {
+        if (RhythmApplication.isUiForeground.value) {
+            broadcastSleepTimerStatus()
+        } else {
+            refreshSleepTimerNotification()
+        }
+    }
+
+    private fun refreshSleepTimerNotification() {
+        if (isSleepTimerActive()) {
             updateSleepTimerProgressNotification(
-                remainingMs = remainingTimeMs,
+                remainingMs = getRemainingTimeMs(),
                 totalMs = sleepTimerDurationMs,
                 pauseOnly = pauseOnlyEnabled
             )
@@ -4177,6 +4197,15 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
         totalMs: Long,
         pauseOnly: Boolean
     ) {
+        val appSettings = chromahub.rhythm.app.shared.data.model.AppSettings.getInstance(applicationContext)
+        if (!appSettings.sleepTimerNotificationsEnabled.value) {
+            return
+        }
+
+        val endTimeMs = sleepTimerStartTime + totalMs
+        val postKey = SleepTimerNotificationPolicy.postKey(endTimeMs, remainingMs)
+        if (postKey == postedSleepTimerNotification) return
+
         val safeTotalSeconds = (totalMs / 1000L).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val remainingSeconds = (remainingMs / 1000L).coerceIn(0L, safeTotalSeconds.toLong()).toInt()
         val completedSeconds = (safeTotalSeconds - remainingSeconds).coerceIn(0, safeTotalSeconds)
@@ -4194,7 +4223,7 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
         )
 
         val title = getString(chromahub.rhythm.app.R.string.notification_sleep_timer_title)
-        val timeText = formatSleepTimerDuration(remainingMs)
+        val timeText = formatSleepTimerMinutes(postKey.remainingMinutes)
         val content = if (pauseOnly) {
             getString(chromahub.rhythm.app.R.string.notification_sleep_timer_pause_in, timeText)
         } else {
@@ -4213,34 +4242,33 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
             .setOngoing(true)
             .setAutoCancel(false)
             .setProgress(safeTotalSeconds, completedSeconds, false)
+            .setWhen(endTimeMs)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
             .setContentIntent(pendingIntent)
             .build()
 
-        val appSettings = chromahub.rhythm.app.shared.data.model.AppSettings.getInstance(applicationContext)
-        if (!appSettings.sleepTimerNotificationsEnabled.value) {
-            return
-        }
-
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.notify(SLEEP_TIMER_NOTIFICATION_ID, notification)
+        postedSleepTimerNotification = postKey
     }
 
     private fun cancelSleepTimerProgressNotification() {
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(SLEEP_TIMER_NOTIFICATION_ID)
+        postedSleepTimerNotification = null
     }
 
-    private fun formatSleepTimerDuration(milliseconds: Long): String {
-        val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
-        val hours = totalSeconds / 3600L
-        val minutes = (totalSeconds % 3600L) / 60L
-        val seconds = totalSeconds % 60L
-
-        return if (hours > 0L) {
-            String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
+    private fun formatSleepTimerMinutes(totalMinutes: Long): String {
+        val hours = totalMinutes / 60L
+        val minutes = totalMinutes % 60L
+        val measures = buildList {
+            if (hours > 0L) add(Measure(hours, MeasureUnit.HOUR))
+            if (minutes > 0L || hours == 0L) add(Measure(minutes, MeasureUnit.MINUTE))
         }
+        return MeasureFormat.getInstance(resources.configuration.locales[0], MeasureFormat.FormatWidth.SHORT)
+            .formatMeasures(*measures.toTypedArray())
     }
     
     private fun getPlayerAudioSessionId(): Int {
