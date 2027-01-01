@@ -101,10 +101,11 @@ import chromahub.rhythm.app.shared.presentation.components.common.M3PlaceholderT
 import chromahub.rhythm.app.shared.presentation.components.dialogs.SwitchModeDialog
 import chromahub.rhythm.app.ui.LocalMiniPlayerPadding
 import chromahub.rhythm.app.util.GenreUtils
-import chromahub.rhythm.app.util.foldForSearch
 import chromahub.rhythm.app.util.HapticUtils
 import chromahub.rhythm.app.util.HapticType
 import chromahub.rhythm.app.util.ImageUtils
+import chromahub.rhythm.app.util.LibraryMatches
+import chromahub.rhythm.app.util.LibrarySearch
 import chromahub.rhythm.app.util.M3ImageUtils
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -282,43 +283,16 @@ fun UniversalSearchScreen(
         }
     }
 
-    val matchedLocalSongs = remember(query, localSongs, filterSongs) {
-        if (!filterSongs || query.isBlank()) emptyList()
-        else {
-            val foldedQuery = query.foldForSearch()
-            localSongs.filter {
-                it.title.foldForSearch().contains(foldedQuery) ||
-                        it.artist.foldForSearch().contains(foldedQuery) ||
-                        it.album.foldForSearch().contains(foldedQuery) ||
-                        GenreUtils.matchesGenreQuery(it.genre, foldedQuery)
-            }
-        }
+    val librarySearch = remember { LibrarySearch() }
+    val localMatches by produceState(
+        LibraryMatches(), query, localSongs, fullLocalAlbums, localArtists, localPlaylists
+    ) {
+        value = librarySearch.search(query, localSongs, fullLocalAlbums, localArtists, localPlaylists)
     }
-    val matchedLocalAlbums = remember(query, fullLocalAlbums, filterAlbums) {
-        if (!filterAlbums || query.isBlank()) emptyList()
-        else {
-            val foldedQuery = query.foldForSearch()
-            fullLocalAlbums.filter { album ->
-                album.title.foldForSearch().contains(foldedQuery) ||
-                album.artist.foldForSearch().contains(foldedQuery) ||
-                album.songs.any { it.title.foldForSearch().contains(foldedQuery) }
-            }
-        }
-    }
-    val matchedLocalArtists = remember(query, localArtists, filterArtists) {
-        if (!filterArtists || query.isBlank()) emptyList()
-        else {
-            val foldedQuery = query.foldForSearch()
-            localArtists.filter { it.name.foldForSearch().contains(foldedQuery) }
-        }
-    }
-    val matchedLocalPlaylists = remember(query, localPlaylists, filterPlaylists) {
-        if (!filterPlaylists || query.isBlank()) emptyList()
-        else {
-            val foldedQuery = query.foldForSearch()
-            localPlaylists.filter { it.name.foldForSearch().contains(foldedQuery) }
-        }
-    }
+    val matchedLocalSongs = if (filterSongs) localMatches.songs else emptyList()
+    val matchedLocalAlbums = if (filterAlbums) localMatches.albums else emptyList()
+    val matchedLocalArtists = if (filterArtists) localMatches.artists else emptyList()
+    val matchedLocalPlaylists = if (filterPlaylists) localMatches.playlists else emptyList()
 
     val matchedStreamingSongs = if (filterSongs && isGoModeActive) streamingResults.songs else emptyList()
     val matchedStreamingAlbums = if (filterAlbums && isGoModeActive) streamingResults.albums else emptyList()
@@ -689,7 +663,10 @@ fun UniversalSearchScreen(
                     }
                 }
             } else {
-                if (!hasResults && !isStreamingLoading) {
+                if (localMatches.query.isBlank()) {
+                    // First search still running: composing a list now would lose the restored scroll position.
+                    Box(modifier = Modifier.fillMaxSize())
+                } else if (!hasResults && !isStreamingLoading) {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -707,7 +684,7 @@ fun UniversalSearchScreen(
                                     .padding(vertical = 48.dp)
                                     .animateItem(),
                                 title = stringResource(R.string.no_results_found),
-                                subtitle = stringResource(R.string.search_no_results_query_format, query),
+                                subtitle = stringResource(R.string.search_no_results_query_format, localMatches.query),
                                 mainIcon = RhythmIcons.Search,
                                 accentIcon = RhythmIcons.Search,
                                 cornerIcon = RhythmIcons.MusicNote,
