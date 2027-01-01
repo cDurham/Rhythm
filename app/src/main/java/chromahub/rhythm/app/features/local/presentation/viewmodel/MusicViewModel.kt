@@ -22,6 +22,7 @@ import android.provider.MediaStore
 import android.util.Log
 import chromahub.rhythm.app.core.domain.backup.BackupPayload
 import chromahub.rhythm.app.core.domain.playlist.PlaylistDeletionTracker
+import chromahub.rhythm.app.core.domain.playlist.withPlaylistSongs
 import chromahub.rhythm.app.infrastructure.service.player.MissingLocalMediaClassifier
 import chromahub.rhythm.app.shared.data.model.AutoEQDatabase
 import chromahub.rhythm.app.shared.data.model.AutoEQProfile
@@ -7329,6 +7330,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun replaceSmartPlaylistSongs(playlistId: String, songs: List<Song>): Boolean {
+        var changed = false
+        _playlists.update { currentPlaylists ->
+            currentPlaylists.withPlaylistSongs(playlistId, songs).also { changed = it !== currentPlaylists }
+        }
+        return changed
+    }
+
     private suspend fun populateRecentlyAddedPlaylist() {
         if (!isPlaylistsLoaded) {
             Log.w(TAG, "Skipping populateRecentlyAddedPlaylist — playlists not loaded yet")
@@ -7344,15 +7353,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val currentFilteredSongs = filteredSongs.value
         val topSongs = currentFilteredSongs.sortedByDescending { it.dateAdded }.take(50)
 
-        _playlists.update { currentPlaylists ->
-            currentPlaylists.map { playlist ->
-                if (playlist.id == "2") {
-                    playlist.copy(songs = topSongs, dateModified = System.currentTimeMillis())
-                } else {
-                    playlist
-                }
-            }
-        }
+        if (!replaceSmartPlaylistSongs("2", topSongs)) return
         savePlaylists()
         Log.d(TAG, "Populated Recently Added playlist with ${topSongs.size} songs based on dateAdded.")
     }
@@ -7380,15 +7381,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val topSongs = sortedSongsByPlayCount.take(50)
 
         // Add these songs to the playlist, replacing existing ones to keep it fresh
-        _playlists.update { currentPlaylists ->
-            currentPlaylists.map { playlist ->
-                if (playlist.id == "3") {
-                    playlist.copy(songs = topSongs, dateModified = System.currentTimeMillis())
-                } else {
-                    playlist
-                }
-            }
-        }
+        if (!replaceSmartPlaylistSongs("3", topSongs)) return
         savePlaylists()
         Log.d(TAG, "Populated Most Played playlist with ${topSongs.size} songs.")
     }
@@ -7412,15 +7405,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val songMap = availableSongs.associateBy { it.id }
         val topSongs = onRepeatIds.mapNotNull { songMap[it] }
 
-        _playlists.update { currentPlaylists ->
-            currentPlaylists.map { playlist ->
-                if (playlist.id == "4") {
-                    playlist.copy(songs = topSongs, dateModified = System.currentTimeMillis())
-                } else {
-                    playlist
-                }
-            }
-        }
+        if (!replaceSmartPlaylistSongs("4", topSongs)) return
         savePlaylists()
         Log.d(TAG, "Populated On Repeat playlist with ${topSongs.size} songs.")
     }
@@ -7448,15 +7433,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val songMap = availableSongs.associateBy { it.id }
         val topSongs = forgottenIds.mapNotNull { songMap[it] }
 
-        _playlists.update { currentPlaylists ->
-            currentPlaylists.map { playlist ->
-                if (playlist.id == "5") {
-                    playlist.copy(songs = topSongs, dateModified = System.currentTimeMillis())
-                } else {
-                    playlist
-                }
-            }
-        }
+        if (!replaceSmartPlaylistSongs("5", topSongs)) return
         savePlaylists()
         Log.d(TAG, "Populated Forgotten Favorites playlist with ${topSongs.size} songs.")
     }
@@ -7480,15 +7457,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val songMap = availableSongs.associateBy { it.id }
         val topSongs = recentIds.mapNotNull { songMap[it] }
 
-        _playlists.update { currentPlaylists ->
-            currentPlaylists.map { playlist ->
-                if (playlist.id == "6") {
-                    playlist.copy(songs = topSongs, dateModified = System.currentTimeMillis())
-                } else {
-                    playlist
-                }
-            }
-        }
+        if (!replaceSmartPlaylistSongs("6", topSongs)) return
         savePlaylists()
         Log.d(TAG, "Populated Recently Played playlist with ${topSongs.size} songs.")
     }
