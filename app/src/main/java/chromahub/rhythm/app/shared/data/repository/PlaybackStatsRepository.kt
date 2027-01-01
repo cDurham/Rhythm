@@ -471,7 +471,7 @@ class PlaybackStatsRepository internal constructor(
         // Top songs
         val topSongs = segmentsBySong.mapNotNull { (songId, segments) ->
             val song = songMap[songId]
-            val event = filteredEvents.find { it.songId == songId }
+            val event = eventsBySong[songId]?.firstOrNull()
             val title = song?.title ?: event?.songTitle ?: "Unknown"
             val artist = song?.artist ?: event?.artistName ?: "Unknown Artist"
             
@@ -503,7 +503,7 @@ class PlaybackStatsRepository internal constructor(
 
         segmentsBySong.forEach { (songId, segments) ->
             val rawArtist = songMap[songId]?.artist
-                ?: filteredEvents.find { it.songId == songId }?.artistName
+                ?: eventsBySong[songId]?.firstOrNull()?.artistName
             val resolvedArtists = if (rawArtist.isNullOrBlank()) {
                 listOf("Unknown Artist")
             } else {
@@ -537,7 +537,7 @@ class PlaybackStatsRepository internal constructor(
         // Top albums
         val albumGroups = segmentsBySong.entries.groupBy { (songId, _) ->
             songMap[songId]?.album 
-                ?: filteredEvents.find { it.songId == songId }?.albumName 
+                ?: eventsBySong[songId]?.firstOrNull()?.albumName 
                 ?: "Unknown Album"
         }
         val topAlbums = albumGroups.map { (album, songEntries) ->
@@ -558,7 +558,7 @@ class PlaybackStatsRepository internal constructor(
 
         segmentsBySong.forEach { (songId, segments) ->
             val rawGenre = songMap[songId]?.genre
-                ?: filteredEvents.find { it.songId == songId }?.genre
+                ?: eventsBySong[songId]?.firstOrNull()?.genre
             val resolvedGenres = GenreUtils.splitGenres(rawGenre).ifEmpty { listOf("Unknown") }
             val songDuration = segments.sumOf { it.durationMs }
             val songPlayCount = segments.size
