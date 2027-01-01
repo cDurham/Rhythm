@@ -70,7 +70,8 @@ class MediaScanEngine(
     suspend fun performScan(
         forceRefresh: Boolean = false,
         allowedFormats: Set<String>? = null,
-        minimumDuration: Long = 0L
+        minimumDuration: Long = 0L,
+        reuseUnchangedFileTags: Boolean = false
     ): List<Song> = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         Log.d(TAG, "Starting media scan (forceRefresh=$forceRefresh, minimumDuration=${minimumDuration}ms)")
@@ -84,6 +85,12 @@ class MediaScanEngine(
         } else {
             emptyMap()
         }
+        val songsWithReusableTags = if (reuseUnchangedFileTags) {
+            allExistingSongs.associateBy { it.id }
+        } else {
+            emptyMap()
+        }
+        var reusedTagCount = 0
 
         val mediaScanMode = appSettings.mediaScanMode.value
         val whitelistedFolders = appSettings.whitelistedFolders.value
@@ -300,7 +307,30 @@ class MediaScanEngine(
 
                         // Fallback tag extraction for missing year or FLAC/audio files where MediaStore failed
                         if ((year == 0 || trackNumber == 0 || albumArtist.isNullOrBlank() || path?.lowercase()?.endsWith(".flac") == true) && !path.isNullOrBlank()) {
-                            try {
+                            val unchanged = songsWithReusableTags[id]?.takeIf {
+                                LocalLibraryChangeTracker.isSameFileVersion(
+                                    existing = it,
+                                    path = path,
+                                    dateModified = dateModified,
+                                    title = title,
+                                    artist = artist,
+                                    album = album,
+                                    albumId = albumId,
+                                    duration = duration
+                                )
+                            }
+                            if (unchanged != null) {
+                                reusedTagCount++
+                                if (trackNumber == 0 || discNumber <= 1) discNumber = unchanged.discNumber
+                                if (trackNumber == 0) trackNumber = unchanged.trackNumber
+                                if (year == 0) year = unchanged.year
+                                if (albumArtist.isNullOrBlank() || chromahub.rhythm.app.util.MetadataHeuristics.isLikelyCorruptedMetadata(albumArtist)) {
+                                    albumArtist = unchanged.albumArtist ?: albumArtist
+                                }
+                                if (genre.isNullOrBlank() || chromahub.rhythm.app.util.MetadataHeuristics.isLikelyCorruptedMetadata(genre)) {
+                                    genre = unchanged.genre ?: genre
+                                }
+                            } else try {
                                 val file = File(path)
                                 if (file.exists() && file.canRead()) {
                                     android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
@@ -458,7 +488,7 @@ class MediaScanEngine(
             }
             Log.d(
                 TAG,
-                "Incremental scan delta: upsert=${diff.toUpsert.size}, removed=${diff.removedIds.size}, unchanged=${diff.unchangedCount}"
+                "Incremental scan delta: upsert=${diff.toUpsert.size}, removed=${diff.removedIds.size}, unchanged=${diff.unchangedCount}, reusedTags=$reusedTagCount"
             )
 
             appSettings.setLastScanTimestamp(System.currentTimeMillis())

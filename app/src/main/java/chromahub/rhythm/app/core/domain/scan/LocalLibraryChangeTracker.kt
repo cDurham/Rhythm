@@ -56,6 +56,27 @@ object LocalLibraryChangeTracker {
         )
     }
 
+    /** True when MediaStore still reports the same file as [existing], so its file tags need no re-read. */
+    fun isSameFileVersion(
+        existing: SongEntity,
+        path: String,
+        dateModified: Long,
+        title: String,
+        artist: String,
+        album: String,
+        albumId: String,
+        duration: Long
+    ): Boolean {
+        return dateModified > 0L &&
+            existing.dateModified == dateModified &&
+            existing.path == path &&
+            existing.title == title &&
+            existing.artist == artist &&
+            existing.album == album &&
+            existing.albumId == albumId &&
+            existing.duration == duration
+    }
+
     private fun hasMaterialChange(old: SongEntity, fresh: SongEntity): Boolean {
         return old.dateModified != fresh.dateModified ||
             old.title != fresh.title ||

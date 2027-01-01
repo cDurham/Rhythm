@@ -2385,7 +2385,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 repository.refreshMusicData(
                     allowedFormats = allowedFormats.value,
                     minimumBitrate = minimumBitrate.value,
-                    minimumDuration = minimumDuration.value
+                    minimumDuration = minimumDuration.value,
+                    reuseUnchangedFileTags = true
                 )
             }
             // Merge cached metadata into fresh songs to preserve post-scan processing data
