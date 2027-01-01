@@ -2824,7 +2824,7 @@ fun buildSettingsSearchIndex(context: Context): List<SearchableSettingItem> {
             title = context.getString(R.string.settings_home_carousel_auto_scroll),
             description = context.getString(R.string.settings_home_carousel_auto_scroll_desc),
             keywords = listOf("auto scroll", "carousel", "automatic", "slide"),
-            icon = MaterialSymbolIcon("play_circle_filled"),
+            icon = MaterialSymbolIcon("play_circle"),
             route = SettingsRoutes.HOME_SCREEN,
             parentScreen = context.getString(R.string.settings_home_customization)
         ))
@@ -2892,7 +2892,7 @@ fun buildSettingsSearchIndex(context: Context): List<SearchableSettingItem> {
             title = context.getString(R.string.settings_discover_play_button),
             description = context.getString(R.string.settings_discover_play_button_desc),
             keywords = listOf("discover", "play button", "carousel", "quick play"),
-            icon = MaterialSymbolIcon("play_circle_filled"),
+            icon = MaterialSymbolIcon("play_circle"),
             route = SettingsRoutes.HOME_SCREEN,
             parentScreen = context.getString(R.string.settings_home_customization),
             settingKey = "homeDiscoverShowPlayButton"
@@ -3033,7 +3033,7 @@ fun buildSettingsSearchIndex(context: Context): List<SearchableSettingItem> {
             title = context.getString(R.string.settings_shape_player_art),
             description = context.getString(R.string.settings_shape_player_art_desc),
             keywords = listOf("player", "artwork", "shape", "screen", "display", "now playing"),
-            icon = MaterialSymbolIcon("play_circle_filled"),
+            icon = MaterialSymbolIcon("play_circle"),
             route = SettingsRoutes.EXPRESSIVE_SHAPES,
             parentScreen = context.getString(R.string.settings_shapes),
             settingKey = "expressiveShapePlayerArt"
@@ -3073,7 +3073,7 @@ fun buildSettingsSearchIndex(context: Context): List<SearchableSettingItem> {
             title = context.getString(R.string.settings_shape_player_controls),
             description = context.getString(R.string.settings_shape_player_controls_desc),
             keywords = listOf("player", "controls", "shape", "buttons", "play", "pause", "skip"),
-            icon = MaterialSymbolIcon("play_circle_filled"),
+            icon = MaterialSymbolIcon("play_circle"),
             route = SettingsRoutes.EXPRESSIVE_SHAPES,
             parentScreen = context.getString(R.string.settings_shapes),
             settingKey = "expressiveShapePlayerControls"
