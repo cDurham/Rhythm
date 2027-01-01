@@ -15,6 +15,8 @@ import android.content.IntentFilter
 
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.media.audiofx.AudioEffect
 import android.net.Uri
@@ -44,6 +46,7 @@ import androidx.media3.session.SessionToken
 import chromahub.rhythm.app.core.domain.playback.PlaybackLoopStatsPolicy
 import chromahub.rhythm.app.core.domain.playback.StartedPlay
 import chromahub.rhythm.app.infrastructure.service.player.QueueTimelinePolicy
+import chromahub.rhythm.app.BuildConfig
 import chromahub.rhythm.app.R
 import chromahub.rhythm.app.RhythmApplication
 import chromahub.rhythm.app.activities.MainActivity
@@ -366,6 +369,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingQueueRestore: Pair<List<String>, Int>? = null
     @Volatile
     private var isRestoringQueue: Boolean = false
+
+    // The player gets its commands only when the current main-thread message ends, so work that can
+    // wait is posted here to run after them.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val saveQueueRunnable = Runnable { saveQueueToPersistence() }
     @Volatile
     private var isExtendingInfiniteShuffle: Boolean = false
     
@@ -2028,6 +2036,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             Log.e(TAG, "Error saving queue to persistence", e)
         }
+    }
+
+    private fun saveQueueAfterPlayerCommands() {
+        mainHandler.removeCallbacks(saveQueueRunnable)
+        mainHandler.post(saveQueueRunnable)
     }
     
     /**
@@ -4738,7 +4751,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val previousIndex = _currentQueue.value.currentIndex
                     syncQueueWithMediaController()
                     if (_currentQueue.value.currentIndex != previousIndex) {
-                        saveQueueToPersistence()
+                        saveQueueAfterPlayerCommands()
                     }
                     
                     // Fetch lyrics for the new song
@@ -6037,7 +6050,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun updateRecentlyPlayed(song: Song) {
-        viewModelScope.launch {
+        mainHandler.post {
             try {
                 // Update both the StateFlow and persistence
                 moveToRecentlyPlayedFront(song)
@@ -6353,7 +6366,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                             updateRecentlyPlayed(targetSong)
                             startProgressUpdates()
-                            saveQueueToPersistence()
+                            saveQueueAfterPlayerCommands()
 
                             if (controller.shuffleModeEnabled) {
                                 viewModelScope.launch {
@@ -6465,6 +6478,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         
                         // Start at the chosen song so the first one is never reported as played
                         expectStartedPlay(finalSongs[finalStartIndex], replacesQueue = true)
+                        _currentQueue.value = Queue(finalSongs, finalStartIndex)
                         controller.setMediaItems(mediaItems, finalStartIndex, C.TIME_UNSET)
                         
                         // Prepare BEFORE setting queue state for better sync
@@ -6481,7 +6495,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         
                         // Save queue to persistence
-                        saveQueueToPersistence()
+                        saveQueueAfterPlayerCommands()
                         
                         if (!canStartPlayback("playQueue.prepare")) return@withContext
                         controller.play()
@@ -6696,6 +6710,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             // Check if there are more songs in the queue
             if (controller.hasNextMediaItem()) {
                 RhythmThemeEffectTrigger.onPlaybackAction(RhythmThemeGlitchAction.SKIP_NEXT)
+                var skippedTo: Song? = null
                 val nextIndex = controller.nextMediaItemIndex
                 if (nextIndex != androidx.media3.common.C.INDEX_UNSET && nextIndex in 0 until controller.mediaItemCount) {
                     val nextMediaItem = controller.getMediaItemAt(nextIndex)
@@ -6716,7 +6731,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         _progress.value = 0f
                         _currentSong.value = nextSong
                         expectStartedPlay(nextSong)
-                        updateRecentlyPlayed(nextSong)
+                        skippedTo = nextSong
                         _isFavorite.value = _favoriteSongs.value.contains(nextSong.id)
                         fetchLyricsForCurrentSong(forceRefresh = true)
                         
@@ -6726,6 +6741,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 
                 // Now perform the actual seek operation
                 controller.seekToNext()
+                skippedTo?.let { updateRecentlyPlayed(it) }
             } else {
                 Log.d(TAG, "No next song available")
             }
@@ -6751,6 +6767,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 // Otherwise, skip to the actual previous song
                 if (controller.hasPreviousMediaItem()) {
+                    var skippedTo: Song? = null
                     val prevIndex = controller.previousMediaItemIndex
                     if (prevIndex != androidx.media3.common.C.INDEX_UNSET && prevIndex in 0 until controller.mediaItemCount) {
                         val prevMediaItem = controller.getMediaItemAt(prevIndex)
@@ -6769,7 +6786,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             _progress.value = 0f
                             _currentSong.value = prevSong
                             expectStartedPlay(prevSong)
-                            updateRecentlyPlayed(prevSong)
+                            skippedTo = prevSong
                             _isFavorite.value = _favoriteSongs.value.contains(prevSong.id)
                             fetchLyricsForCurrentSong(forceRefresh = true)
 
@@ -6779,6 +6796,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Now perform the actual seek operation
                     controller.seekToPrevious()
+                    skippedTo?.let { updateRecentlyPlayed(it) }
                 } else {
                     Log.d(TAG, "No previous song available, restarting current song.")
                     // If no previous song, but still within threshold, restart current song
@@ -10389,6 +10407,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * Debug function to print current queue state
      */
     fun debugQueueState() {
+        if (!BuildConfig.DEBUG) return
         Log.d(TAG, "=== QUEUE DEBUG INFO ===")
         Log.d(TAG, "ViewModel queue: ${_currentQueue.value.songs.size} songs, current index: ${_currentQueue.value.currentIndex}")
         if (_currentQueue.value.songs.isNotEmpty()) {
@@ -11322,6 +11341,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         
         // Save current queue state before cleanup
+        mainHandler.removeCallbacks(saveQueueRunnable)
         saveQueueToPersistence()
         
         // Finalize any ongoing playback tracking before cleanup
