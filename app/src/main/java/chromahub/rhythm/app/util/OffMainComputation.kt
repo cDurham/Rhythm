@@ -24,6 +24,10 @@ fun <T> rememberOffMain(initial: T, vararg keys: Any?, compute: () -> T): State<
         value = withContext(Dispatchers.Default) { compute() }
     }
 
+/** True if [result] is empty only because it is still being computed from [input] by a sort, dedupe or grouping. */
+fun isResultPending(input: List<*>, result: List<*>, inputPending: Boolean = false): Boolean =
+    result.isEmpty() && (inputPending || input.isNotEmpty())
+
 /**
  * Sorts by a case-insensitive text key, computing each key once (a `sortedBy { it.x.lowercase() }`
  * comparator lowercases two strings per comparison, ~n log n allocations). Same order as
