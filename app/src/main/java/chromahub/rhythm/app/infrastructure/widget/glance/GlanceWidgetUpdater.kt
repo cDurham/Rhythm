@@ -26,7 +26,6 @@ import coil.size.Size
 import kotlinx.coroutines.withContext
 import chromahub.rhythm.app.infrastructure.service.RhythmTileService
 import androidx.core.content.edit
-import androidx.core.content.pm.ShortcutManagerCompat
 
 /**
  * Utility object for updating the Glance-based widget
@@ -36,6 +35,8 @@ import androidx.core.content.pm.ShortcutManagerCompat
 object GlanceWidgetUpdater {
     
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var publishedShortcutIsPlaying: Boolean? = null
     
     /**
      * Update widget with current playback state
@@ -87,11 +88,13 @@ object GlanceWidgetUpdater {
         // Update Glance widget state directly using Glance state system
         scope.launch {
             try {
-                // Preload bitmap in background if artworkUri exists
+                val manager = GlanceAppWidgetManager(appContext)
+
+                // Preload bitmap in background if artworkUri exists and a placed widget shows it
                 val artworkUri = song?.artworkUri?.toString()
                 if (!artworkUri.isNullOrBlank()) {
                     try {
-                        withContext(Dispatchers.IO) {
+                        if (hasArtworkWidget(manager)) withContext(Dispatchers.IO) {
                             val imageLoader = coil.Coil.imageLoader(appContext)
                             val request = ImageRequest.Builder(appContext)
                                 .data(artworkUri)
@@ -108,8 +111,6 @@ object GlanceWidgetUpdater {
                     }
                 }
 
-                val manager = GlanceAppWidgetManager(appContext)
-                
                 // Helper to update state for any music widget
                 val updatePrefsHelper = { mutablePrefs: androidx.datastore.preferences.core.MutablePreferences ->
                     if (song != null) {
@@ -191,6 +192,11 @@ try {
         }
     }
     
+    private suspend fun hasArtworkWidget(manager: GlanceAppWidgetManager): Boolean =
+        manager.getGlanceIds(RhythmMusicWidget::class.java).isNotEmpty() ||
+            manager.getGlanceIds(RhythmCookieWidget::class.java).isNotEmpty() ||
+            manager.getGlanceIds(RhythmLyricsWidget::class.java).isNotEmpty()
+
     /**
      * Update widget to show "No song playing" state
      */
@@ -267,7 +273,9 @@ try {
     /**
      * Update launcher app shortcuts dynamically
      */
+    @Synchronized
     private fun updateAppShortcuts(context: Context, isPlaying: Boolean) {
+        if (publishedShortcutIsPlaying == isPlaying) return
         try {
             val shortcutManager = context.getSystemService(android.content.pm.ShortcutManager::class.java)
             if (shortcutManager != null) {
@@ -308,10 +316,10 @@ try {
                     })
                     .build()
 
-                shortcutManager.dynamicShortcuts = listOf(playPauseShortcut, nextShortcut, prevShortcut, openPlayerShortcut)
-                // Track shortcut usage so the system can surface the shortcuts as suggestions
-                listOf("shortcut_play_pause", "shortcut_next", "shortcut_previous", "shortcut_open_player")
-                    .forEach { ShortcutManagerCompat.reportShortcutUsed(context, it) }
+                // Returns false when rate-limited, so the next update must retry
+                if (shortcutManager.setDynamicShortcuts(listOf(playPauseShortcut, nextShortcut, prevShortcut, openPlayerShortcut))) {
+                    publishedShortcutIsPlaying = isPlaying
+                }
             }
         } catch (e: Exception) {
             android.util.Log.e("GlanceWidgetUpdater", "Error updating dynamic shortcuts", e)
