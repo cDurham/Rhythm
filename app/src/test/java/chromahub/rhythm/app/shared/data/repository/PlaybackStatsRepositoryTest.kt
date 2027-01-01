@@ -265,4 +265,30 @@ class PlaybackStatsRepositoryTest {
         assertEquals(1, summary.totalPlayCount)
         assertEquals(1, summary.topSongs.first().playCount)
     }
+
+    @Test
+    fun songsMissingFromLibrary_useMetadataOfFirstPlayInRange() = runBlocking {
+        val repo = PlaybackStatsRepository.createForTesting(mockContext, testHistoryFile, testScope)
+        val now = 2_000_000_000_000L
+        val hour = TimeUnit.HOURS.toMillis(1)
+
+        recordTestSong(repo, "a", "A month", "Artist month", "Album month", "Jazz", timestamp = now - 20 * 24 * hour)
+        recordTestSong(repo, "a", "A first", "Artist first", "Album first", "Rock", timestamp = now - 5 * hour)
+        recordTestSong(repo, "b", "B first", "Artist B", "Album B", null, timestamp = now - 4 * hour)
+        recordTestSong(repo, "a", "A last", "Artist last", "Album last", "Pop", timestamp = now - 3 * hour)
+        recordTestSong(repo, "b", "B last", "Artist B2", "Album B2", "Pop", timestamp = now - 2 * hour)
+        recordTestSong(repo, "a", "A last", "Artist last", "Album last", "Pop", timestamp = now - hour)
+
+        val week = repo.loadSummary(StatsTimeRange.WEEK, nowMillis = now)
+        assertEquals(listOf("A first" to 3, "B first" to 2), week.topSongs.map { it.title to it.playCount })
+        assertEquals(listOf("Artist first" to 3, "Artist B" to 2), week.topArtists.map { it.artist to it.playCount })
+        assertEquals(listOf("Album first" to 3, "Album B" to 2), week.topAlbums.map { it.album to it.playCount })
+        assertEquals(listOf("Rock" to 3, "Unknown" to 2), week.topGenres.map { it.genre to it.playCount })
+
+        val month = repo.loadSummary(StatsTimeRange.MONTH, nowMillis = now)
+        assertEquals("A month", month.topSongs.first().title)
+        assertEquals("Artist month", month.topArtists.first().artist)
+        assertEquals("Album month", month.topAlbums.first().album)
+        assertEquals("Jazz", month.topGenres.first().genre)
+    }
 }
