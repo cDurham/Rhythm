@@ -5,6 +5,8 @@
 
 package chromahub.rhythm.app.util
 
+import java.util.TreeMap
+
 /**
  * Utility methods for parsing and matching multi-genre metadata.
  *
@@ -38,10 +40,30 @@ object GenreUtils {
         return genres
     }
 
-    fun matchesGenre(rawGenre: String?, genre: String): Boolean {
-        val target = genre.trim()
-        if (target.isEmpty()) return false
-        return splitGenres(rawGenre).any { it.equals(target, ignoreCase = true) }
+    /**
+     * Every genre with the number of songs tagged with it, sorted by name. Case is ignored and the
+     * first spelling seen is the one shown: local songs, then [categoryNames], then streaming songs.
+     */
+    fun countSongsByGenre(
+        localGenres: List<String?>,
+        categoryNames: List<String> = emptyList(),
+        streamingGenres: List<String?> = emptyList()
+    ): List<Pair<String, Int>> {
+        val counts = TreeMap<String, Int>(String.CASE_INSENSITIVE_ORDER)
+
+        fun tally(rawGenres: List<String?>): List<String> =
+            rawGenres.groupingBy { it }.eachCount().flatMap { (rawGenre, songCount) ->
+                val genres = splitGenres(rawGenre)
+                genres.toSortedSet(String.CASE_INSENSITIVE_ORDER).forEach { genre ->
+                    counts[genre] = (counts[genre] ?: 0) + songCount
+                }
+                genres
+            }
+
+        return (tally(localGenres) + categoryNames + tally(streamingGenres))
+            .distinctBy { it.lowercase() }
+            .sortedByLowercase { it }
+            .map { it to (counts[it.trim()] ?: 0) }
     }
 
     fun matchesGenreQuery(rawGenre: String?, query: String): Boolean {

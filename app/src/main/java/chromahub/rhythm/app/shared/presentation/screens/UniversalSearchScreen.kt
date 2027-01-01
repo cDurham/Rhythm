@@ -108,8 +108,10 @@ import chromahub.rhythm.app.util.ImageUtils
 import chromahub.rhythm.app.util.M3ImageUtils
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
@@ -256,24 +258,19 @@ fun UniversalSearchScreen(
     val isGenreDetectionComplete by localViewModel.isGenreDetectionComplete.collectAsState()
     val streamingBrowseCategories by streamingViewModel.browseCategories.collectAsState()
 
-    val genres = remember(localSongs, streamingBrowseCategories, streamingResults.songs, isGoModeActive) {
-        val localGenres = localSongs
-            .flatMap { song -> GenreUtils.splitGenres(song.genre) }
-        val streamingGenres = if (isGoModeActive) {
-            streamingBrowseCategories.map { it.name } +
-                streamingResults.songs.flatMap { song -> GenreUtils.splitGenres(song.genre) }
-        } else emptyList()
-        (localGenres + streamingGenres)
-            .distinctBy { it.lowercase() }
-            .sortedBy { it.lowercase() }
-    }
-
-    val genreSongCounts = remember(genres, localSongs, streamingResults.songs, isGoModeActive) {
-        genres.associateWith { genre ->
-            localSongs.count { song -> GenreUtils.matchesGenre(song.genre, genre) } +
-                if (isGoModeActive) streamingResults.songs.count { song -> GenreUtils.matchesGenre(song.genre, genre) } else 0
+    // Saveable so returning to this screen can restore its scroll position on the first frame.
+    var genreCounts by rememberSaveable { mutableStateOf<List<Pair<String, Int>>?>(null) }
+    LaunchedEffect(localSongs, streamingBrowseCategories, streamingResults.songs, isGoModeActive) {
+        genreCounts = withContext(Dispatchers.Default) {
+            GenreUtils.countSongsByGenre(
+                localGenres = localSongs.map { it.genre },
+                categoryNames = if (isGoModeActive) streamingBrowseCategories.map { it.name } else emptyList(),
+                streamingGenres = if (isGoModeActive) streamingResults.songs.map { it.genre } else emptyList()
+            )
         }
     }
+    val genres = remember(genreCounts) { genreCounts.orEmpty().map { it.first } }
+    val genreSongCounts = remember(genreCounts) { genreCounts.orEmpty().toMap() }
 
     LaunchedEffect(query, isGoModeActive) {
         if (query.isNotBlank() && isGoModeActive) {
@@ -500,7 +497,7 @@ fun UniversalSearchScreen(
                                 UniversalGenreBrowseSection(
                                     genres = genres,
                                     genreSongCounts = genreSongCounts,
-                                    isGenreDetectionComplete = isGenreDetectionComplete,
+                                    isGenreDetectionComplete = isGenreDetectionComplete && genreCounts != null,
                                     onGenreClick = { genre ->
                                         HapticUtils.performHapticFeedback(context, haptics, HapticType.LIGHT)
                                         query = genre
@@ -682,7 +679,7 @@ fun UniversalSearchScreen(
                             UniversalGenreBrowseSection(
                                 genres = genres,
                                 genreSongCounts = genreSongCounts,
-                                isGenreDetectionComplete = isGenreDetectionComplete,
+                                isGenreDetectionComplete = isGenreDetectionComplete && genreCounts != null,
                                 onGenreClick = { genre ->
                                     HapticUtils.performHapticFeedback(context, haptics, HapticType.LIGHT)
                                     query = genre
