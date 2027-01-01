@@ -4210,7 +4210,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (appSettings.artistArtworkSource.value == chromahub.rhythm.app.shared.data.model.ArtistArtworkSource.DISABLED) return@launch
             val artist = _artists.value.find { it.id == artistId } ?: return@launch
             try {
-                val updatedArtists = repository.fetchArtistImages(listOf<Artist>(artist))
+                val updatedArtists = repository.fetchArtistImages(
+                    listOf<Artist>(artist),
+                    chromahub.rhythm.app.features.local.data.repository.ArtistImagePass(ignoreRememberedMisses = true)
+                )
                 if (updatedArtists.isNotEmpty()) {
                     val updatedArtist = updatedArtists.first()
                     _artists.value = _artists.value.map { 

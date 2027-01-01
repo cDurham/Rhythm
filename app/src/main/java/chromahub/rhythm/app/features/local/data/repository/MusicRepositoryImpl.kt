@@ -708,6 +708,12 @@ class MusicRepository(context: Context) {
     internal val negativeArtistImageCache = Collections.synchronizedSet(LinkedHashSet<String>())
     internal val negativeAlbumImageCache = Collections.synchronizedSet(LinkedHashSet<String>())
     internal val negativeTrackArtworkCache = Collections.synchronizedSet(LinkedHashSet<String>())
+    // Artists the online services confirmed have no image, remembered across restarts for a week
+    private val artistImageMisses by lazy {
+        chromahub.rhythm.app.features.streaming.data.repository.DeezerArtistImageCache(
+            File(context.cacheDir, "local_artist_image_misses.json")
+        )
+    }
     
     // Rate limiting for API calls
     private val lastApiCalls = mutableMapOf<String, Long>()
@@ -2620,8 +2626,16 @@ class MusicRepository(context: Context) {
                         continue
                     }
 
+                    val ytMusicEnabled = NetworkClient.isYTMusicApiEnabled()
+                    val missKey = if (ytMusicEnabled) "$artistKey|ytmusic" else artistKey
+                    val isRememberedMiss = !pass.ignoreRememberedMisses && artistImageMisses.get(missKey) != null
+                    var deezerAnswered = false
+                    var ytMusicAnswered = false
+
                     // Only try online fetch if network is available and Deezer API is enabled
-                    if (isNetworkAvailable() && NetworkClient.isDeezerApiEnabled() && deezerApiService != null) {
+                    if (isRememberedMiss) {
+                        Log.d(TAG, "Artist ${artist.name} recently had no image online, skipping online lookup")
+                    } else if (isNetworkAvailable() && NetworkClient.isDeezerApiEnabled() && deezerApiService != null) {
                         Log.d(TAG, "Searching for artist on Deezer: ${artist.name}")
                         
                         // Intelligent delay based on API and previous request timing
@@ -2634,9 +2648,11 @@ class MusicRepository(context: Context) {
                         
                         try {
                             var deezerArtist: DeezerArtist? = null
+                            var deezerError = false
                             
                             // First attempt: exact artist name with fuzzy matching
                             var searchResponse = deezerApiService.searchArtists(artist.name)
+                            deezerError = deezerError || searchResponse.error != null
                             deezerArtist = findBestMatch(searchResponse.data, artist.name)
                             
                             // Second attempt: try with cleaned artist name if first failed
@@ -2652,6 +2668,7 @@ class MusicRepository(context: Context) {
                                 if (cleanedName.isNotEmpty() && cleanedName != artist.name) {
                                     Log.d(TAG, "Retrying Deezer search with cleaned name: $cleanedName")
                                     searchResponse = deezerApiService.searchArtists(cleanedName)
+                                    deezerError = deezerError || searchResponse.error != null
                                     deezerArtist = findBestMatch(searchResponse.data, artist.name)
                                 }
                             }
@@ -2662,6 +2679,7 @@ class MusicRepository(context: Context) {
                                 if (firstWord.isNotEmpty() && firstWord.length > 2) {
                                     Log.d(TAG, "Retrying Deezer search with first word: $firstWord")
                                     searchResponse = deezerApiService.searchArtists(firstWord)
+                                    deezerError = deezerError || searchResponse.error != null
                                     deezerArtist = findBestMatch(searchResponse.data, artist.name)
                                 }
                             }
@@ -2689,6 +2707,7 @@ class MusicRepository(context: Context) {
                             } else {
                                 Log.d(TAG, "No Deezer artist found for: ${artist.name}")
                             }
+                            deezerAnswered = !deezerError
                         } catch (e: Exception) {
                             Log.w(TAG, "Deezer lookup failed for ${artist.name}: ${e.message}")
                         }
@@ -2700,7 +2719,7 @@ class MusicRepository(context: Context) {
                     }
 
                     // -------- YouTube Music fallback (right after Deezer fails) --------
-                    if (NetworkClient.isYTMusicApiEnabled() && ytmusicApiService != null) {
+                    if (!isRememberedMiss && ytMusicEnabled && ytmusicApiService != null) {
                         try {
                             Log.d(TAG, "Trying YTMusic for artist: ${artist.name}")
                             pass.networkRequested = true
@@ -2732,6 +2751,7 @@ class MusicRepository(context: Context) {
                                     browseId = browseId
                                 )
                                 val artistResponse = ytmusicApiService.getArtist(request = browseRequest)
+                                ytMusicAnswered = artistResponse.isSuccessful
                                 if (artistResponse.isSuccessful) {
                                     val detailedImageUrl = artistResponse.body()?.extractArtistThumbnail()
                                     if (!detailedImageUrl.isNullOrEmpty()) {
@@ -2743,11 +2763,17 @@ class MusicRepository(context: Context) {
                                         continue
                                     }
                                 }
+                            } else {
+                                ytMusicAnswered = true
                             }
                         }
                         } catch (e: Exception) {
                             Log.w(TAG, "YTMusic fallback failed for ${artist.name}: ${e.message}")
                         }
+                    }
+
+                    if (isConfirmedArtistImageMiss(deezerAnswered, ytMusicEnabled, ytMusicAnswered)) {
+                        artistImageMisses.put(missKey, null)
                     }
 
                     // If we get here, generate a placeholder image
@@ -2781,6 +2807,8 @@ class MusicRepository(context: Context) {
                     }
                 }
             }
+
+            artistImageMisses.flush()
 
             // Persist the updated artists to the Room database cache
             try {
@@ -6104,6 +6132,7 @@ class MusicRepository(context: Context) {
             }
             genrePrefs.edit { clear() }
             libraryScanPrefs.edit { clear() }
+            artistImageMisses.clear()
             clearInMemoryCaches()
             Log.i(TAG, "Invalidated Room + metadata caches for forced full media rescan")
         } catch (e: Exception) {
