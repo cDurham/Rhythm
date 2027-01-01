@@ -2510,12 +2510,14 @@ class MusicRepository(context: Context) {
     /**
      * Fetches artist images from Deezer API for artists without images
      */
-    suspend fun fetchArtistImages(artists: List<Artist>): List<Artist> =
+    suspend fun fetchArtistImages(
+        artists: List<Artist>,
+        pass: ArtistImagePass = ArtistImagePass()
+    ): List<Artist> =
         withContext(Dispatchers.IO) {
             val updatedArtists = mutableListOf<Artist>()
             val placeholderArtists = mutableSetOf<String>()
 
-            val allSongsForLocalLookup = runCatching { loadSongs() }.getOrDefault(emptyList())
             val appSettings = AppSettings.getInstance(context)
             val groupByAlbumArtist = appSettings.groupByAlbumArtist.value
             val preloadedCharDelimiters: List<String> = if (appSettings.artistSeparatorEnabled.value) {
@@ -2563,10 +2565,14 @@ class MusicRepository(context: Context) {
                         }
 
                         // Check music-library folders for artist.jpg / band.jpg style images.
+                        val songIndex = pass.songIndex ?: LocalArtistSongIndex(
+                            songs = runCatching { loadSongs() }.getOrDefault(emptyList()),
+                            groupByAlbumArtist = groupByAlbumArtist,
+                            splitArtistNames = { splitArtistNames(it, preloadedCharDelimiters) }
+                        ).also { pass.songIndex = it }
                         val localFolderImage = findArtistImageInLibraryFolders(
                             artistName = artist.name,
-                            songs = allSongsForLocalLookup,
-                            groupByAlbumArtist = groupByAlbumArtist,
+                            candidateSongs = songIndex.songsFor(artist.name),
                             preloadedCharDelimiters = preloadedCharDelimiters
                         )
                         if (localFolderImage != null) {
@@ -2624,6 +2630,7 @@ class MusicRepository(context: Context) {
                             delay(apiDelay)
                         }
                         updateLastApiCall("deezer", System.currentTimeMillis())
+                        pass.networkRequested = true
                         
                         try {
                             var deezerArtist: DeezerArtist? = null
@@ -2696,6 +2703,7 @@ class MusicRepository(context: Context) {
                     if (NetworkClient.isYTMusicApiEnabled() && ytmusicApiService != null) {
                         try {
                             Log.d(TAG, "Trying YTMusic for artist: ${artist.name}")
+                            pass.networkRequested = true
                             
                         // Create search request for artist
                         val searchRequest = YTMusicSearchRequest(
@@ -5862,36 +5870,18 @@ class MusicRepository(context: Context) {
      */
     private fun findArtistImageInLibraryFolders(
         artistName: String,
-        songs: List<Song>,
-        groupByAlbumArtist: Boolean,
+        candidateSongs: List<Song>,
         preloadedCharDelimiters: List<String>
     ): Uri? {
-        if (artistName.isBlank() || songs.isEmpty()) return null
+        if (artistName.isBlank() || candidateSongs.isEmpty()) return null
 
         val normalizedArtistName = artistName.trim()
-        val candidateSongs = songs.filter { song ->
-            val explicitAlbumArtist = song.albumArtist?.trim().orEmpty()
-            val names = if (groupByAlbumArtist) {
-                if (explicitAlbumArtist.isNotBlank() && !explicitAlbumArtist.equals("<unknown>", ignoreCase = true)) {
-                    splitArtistNames(explicitAlbumArtist, preloadedCharDelimiters)
-                } else {
-                    splitArtistNames(song.artist, preloadedCharDelimiters)
-                }
-            } else {
-                splitArtistNames(song.artist, preloadedCharDelimiters)
-            }
-
-            names.any { it.equals(normalizedArtistName, ignoreCase = true) }
-        }
-
-        if (candidateSongs.isEmpty()) return null
-
         val candidateDirs = linkedSetOf<File>()
-        candidateSongs.forEach { song ->
-            val songPath = getFilePathFromUri(song.uri) ?: return@forEach
-            val songFile = File(songPath)
-            val albumDir = songFile.parentFile ?: return@forEach
-
+        val songsWithAlbumDir = candidateSongs.mapNotNull { song ->
+            val songPath = song.path?.takeIf { it.isNotBlank() } ?: getFilePathFromUri(song.uri)
+            songPath?.let { File(it).parentFile }?.let { albumDir -> song to albumDir }
+        }
+        songsWithAlbumDir.forEach { (_, albumDir) ->
             candidateDirs.add(albumDir)
             albumDir.parentFile?.let { candidateDirs.add(it) }
             albumDir.parentFile?.parentFile?.let { candidateDirs.add(it) }
@@ -5907,7 +5897,7 @@ class MusicRepository(context: Context) {
             if (files.isEmpty()) continue
 
             val byLowerName = files
-                .filter { it.isFile }
+                .filter { it.name.lowercase(Locale.ROOT) in artistSpecificNames && it.isFile }
                 .associateBy { it.name.lowercase(Locale.ROOT) }
 
             for (specificName in artistSpecificNames) {
@@ -5928,11 +5918,8 @@ class MusicRepository(context: Context) {
         )
 
         for (dir in candidateDirs) {
-            val isHostArtistForDir = dir.name.equals(normalizedArtistName, ignoreCase = true) || candidateSongs.any { song ->
-                val songPath = getFilePathFromUri(song.uri) ?: return@any false
-                val songFile = File(songPath)
-                val albumDir = songFile.parentFile
-                val isUnderDir = albumDir == dir || albumDir?.parentFile == dir || albumDir?.parentFile?.parentFile == dir
+            val isHostArtistForDir = dir.name.equals(normalizedArtistName, ignoreCase = true) || songsWithAlbumDir.any { (song, albumDir) ->
+                val isUnderDir = albumDir == dir || albumDir.parentFile == dir || albumDir.parentFile?.parentFile == dir
                 if (!isUnderDir) return@any false
 
                 val explicitAlbumArtist = song.albumArtist?.trim().orEmpty()
@@ -5952,7 +5939,7 @@ class MusicRepository(context: Context) {
             if (files.isEmpty()) continue
 
             val byLowerName = files
-                .filter { it.isFile }
+                .filter { it.name.lowercase(Locale.ROOT) in preferredGenericNames && it.isFile }
                 .associateBy { it.name.lowercase(Locale.ROOT) }
 
             for (preferred in preferredGenericNames) {

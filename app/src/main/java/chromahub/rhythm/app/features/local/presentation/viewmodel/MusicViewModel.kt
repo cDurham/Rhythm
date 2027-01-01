@@ -4075,8 +4075,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 Log.d(TAG, "Found ${missingArtists.size} artists without images out of ${_artists.value.size} total artists")
                 val chunkSize = 10
+                val imagePass = chromahub.rhythm.app.features.local.data.repository.ArtistImagePass()
                 for (batch in missingArtists.chunked(chunkSize)) {
-                    val updatedArtists = repository.fetchArtistImages(batch)
+                    imagePass.networkRequested = false
+                    val updatedArtists = repository.fetchArtistImages(batch, imagePass)
                     val artistMap: Map<String, Artist> = updatedArtists.associateBy { a: Artist -> a.id }
                     for (artist in batch) {
                         val result = artistMap[artist.id]
@@ -4089,7 +4091,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         Log.d(TAG, "Updated ${updatedArtists.size} artists with images from internet (batch)")
                     }
                     // Throttle between batches to avoid hitting API rate limits
-                    delay(1000)
+                    if (imagePass.networkRequested) delay(1000)
                 }
             }
             
