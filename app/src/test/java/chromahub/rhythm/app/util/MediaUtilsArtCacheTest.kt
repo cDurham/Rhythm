@@ -7,8 +7,11 @@ package chromahub.rhythm.app.util
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.nio.file.Files
 
 class MediaUtilsArtCacheTest {
 
@@ -79,5 +82,35 @@ class MediaUtilsArtCacheTest {
         MediaUtils.clearRawArtworkCache()
         assertEquals(0, MediaUtils.getRawArtworkCacheSizeForTesting())
         assertEquals(0L, MediaUtils.getRawArtworkCacheBytesForTesting())
+    }
+
+    @Test
+    fun testMissingTagArtworkIsRememberedPerFileVersion() {
+        val cacheDir = Files.createTempDirectory("art_none").toFile()
+        try {
+            val key = "a".repeat(64)
+            assertFalse(MediaUtils.isKnownWithoutTagArtwork(cacheDir, key))
+
+            MediaUtils.rememberWithoutTagArtwork(cacheDir, key)
+            assertTrue(MediaUtils.isKnownWithoutTagArtwork(cacheDir, key))
+            assertFalse(MediaUtils.isKnownWithoutTagArtwork(cacheDir, "b".repeat(64)))
+
+            MediaUtils.clearArtworkDiskCache(cacheDir)
+            assertFalse(MediaUtils.isKnownWithoutTagArtwork(cacheDir, key))
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testMissingTagArtworkMarkersStayBounded() {
+        val cacheDir = Files.createTempDirectory("art_none").toFile()
+        try {
+            val keys = (1..4).map { it.toString().repeat(64) }
+            keys.forEach { MediaUtils.rememberWithoutTagArtwork(cacheDir, it, maxFiles = 3) }
+            assertEquals(listOf(keys.last()), keys.filter { MediaUtils.isKnownWithoutTagArtwork(cacheDir, it) })
+        } finally {
+            cacheDir.deleteRecursively()
+        }
     }
 }
