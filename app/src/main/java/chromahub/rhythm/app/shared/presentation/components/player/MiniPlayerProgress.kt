@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +25,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import chromahub.rhythm.app.shared.presentation.components.common.ProgressStyle
 import chromahub.rhythm.app.shared.presentation.components.common.StyledProgressBar
+
+/** True while the expanded player fully covers the mini player, so its endless animations can rest. */
+internal val LocalMiniPlayerCovered = compositionLocalOf { false }
 
 /**
  * Progress indicator for MiniPlayer with support for both:
@@ -38,6 +42,9 @@ fun MiniPlayerIntegratedProgress(
     shape: Shape = CircleShape,
     color: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f)
 ) {
+    // Leaving composition makes the bar reappear at the current progress instead of springing to it.
+    if (LocalMiniPlayerCovered.current) return
+
     val animatedProgress by animateFloatAsState(
         targetValue = progress(),
         animationSpec = spring(
