@@ -41,7 +41,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import chromahub.rhythm.app.core.domain.performance.LiteModePolicy
 import chromahub.rhythm.app.core.domain.playback.PlaybackLoopStatsPolicy
+import chromahub.rhythm.app.core.domain.playback.ProgressTickPolicy
 import chromahub.rhythm.app.infrastructure.service.player.QueueTimelinePolicy
 import chromahub.rhythm.app.R
 import chromahub.rhythm.app.RhythmApplication
@@ -67,6 +69,7 @@ import chromahub.rhythm.app.shared.data.model.FolderNode
 import chromahub.rhythm.app.shared.data.model.PlaybackQualityInfo
 import chromahub.rhythm.app.infrastructure.service.MediaPlaybackService
 import chromahub.rhythm.app.infrastructure.widget.WidgetUpdater
+import chromahub.rhythm.app.infrastructure.widget.glance.RhythmLyricsWidgetReceiver
 import chromahub.rhythm.app.util.StoragePathUtils
 import chromahub.rhythm.app.util.AudioDeviceManager
 import chromahub.rhythm.app.util.EqualizerUtils
@@ -90,6 +93,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -4871,19 +4875,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         
         // Reset progress to 0 when starting a new song
         _progress.value = 0f
+
+        RhythmLyricsWidgetReceiver.refreshHasWidgets(getApplication())
         
         // Start a new coroutine to update progress based on playing state
         progressUpdateJob = viewModelScope.launch {
             isPlaying.collectLatest { playing ->
                 if (playing) {
                     while (isActive) {
-                        val needsBackgroundTicks =
-                            !RhythmApplication.isForegroundTrackingActive ||
-                                RhythmApplication.isUiForeground.value ||
-                                !_currentLyrics.value?.syncedLyrics.isNullOrBlank() ||
-                                (appSettings.broadcastStatusEnabled.value && appSettings.bluetoothLyricsEnabled.value)
-                        if (!needsBackgroundTicks) {
-                            RhythmApplication.isUiForeground.first { it }
+                        if (!needsProgressTicks()) {
+                            // The service drops its lyrics on every track change, so force a resend after parking.
+                            resetBluetoothLyricsBroadcastState()
+                            awaitProgressTicksNeeded()
                         }
                         updateProgress()
                         delay(100) // Update every 100ms for smooth progress
@@ -4896,6 +4899,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     
+    private fun needsProgressTicks(): Boolean =
+        !RhythmApplication.isForegroundTrackingActive || ProgressTickPolicy.shouldTick(
+            isUiForeground = RhythmApplication.isUiForeground.value,
+            hasSyncedLyrics = !_currentLyrics.value?.syncedLyrics.isNullOrBlank(),
+            hasLyricsWidget = RhythmLyricsWidgetReceiver.hasWidgets.value,
+            isStatusBarTickerEnabled = LiteModePolicy.resolveStatusBarTickerEnabled(
+                baseTickerEnabled = appSettings.uiPrefs.statusBarTickerEnabled.value,
+                state = appSettings.liteModeState.value
+            ),
+            isBluetoothLyricsEnabled = appSettings.bluetoothLyricsEnabled.value,
+            isBroadcastStatusEnabled = appSettings.broadcastStatusEnabled.value
+        )
+
+    // Every input of needsProgressTicks() must be merged here, or a change to it cannot wake the loop.
+    private suspend fun awaitProgressTicksNeeded() {
+        merge(
+            RhythmApplication.isUiForeground,
+            _currentLyrics,
+            RhythmLyricsWidgetReceiver.hasWidgets,
+            appSettings.uiPrefs.statusBarTickerEnabled,
+            appSettings.liteModeState,
+            appSettings.bluetoothLyricsEnabled,
+            appSettings.broadcastStatusEnabled
+        ).first { needsProgressTicks() }
+    }
+
     private var lastMonotonicPositionMs = 0L
     private var lastMonotonicSongId: String? = null
 
