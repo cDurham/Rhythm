@@ -1600,19 +1600,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             Log.e(TAG, "Error starting progress updates", e)
         }
         
-        // Step 6: Wait for filteredSongs to be ready and populate playlists
+        // Step 6: Playlists, favorites and filteredSongs must be ready before the UI can change playlists
         // Step 2 already loaded the playlists; load again only if that failed
         if (!isPlaylistsLoaded) loadSavedPlaylistsInternal()
-        populateLoadedDefaultPlaylists()
+        val canPopulateSmartPlaylists = prepareDefaultPlaylists()
+        ensurePlaylistSaveWorker()
 
         // Step 7: Initialize queue state
         initializeQueueState()
 
-        // Step 8: Mark as initialized BEFORE starting background tasks
+        // Step 8: Mark as initialized BEFORE filling smart playlists and starting background tasks
         // This allows UI to render immediately
         _isInitialized.value = true
         val initTime = System.currentTimeMillis() - initStartTime
         Log.d(TAG, "Core initialization complete in ${initTime}ms")
+
+        // Fill smart playlists off the main thread
+        if (canPopulateSmartPlaylists) {
+            withContext(Dispatchers.IO) { populateSmartPlaylists() }
+            Log.d(TAG, "Smart playlists ready in ${System.currentTimeMillis() - initStartTime}ms")
+        }
         
         // Step 9: Start non-critical background tasks AFTER marking initialized
         // This defers heavy work until after UI is responsive
@@ -1697,20 +1704,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun populateDefaultPlaylistsSafely() {
         // Ensure playlists are loaded from Room DB first before populating defaults
         loadSavedPlaylistsInternal()
-        populateLoadedDefaultPlaylists()
+        if (prepareDefaultPlaylists()) populateSmartPlaylists()
     }
 
-    private suspend fun populateLoadedDefaultPlaylists() {
+    /** Waits for filteredSongs and syncs Liked. Returns `false` when there is nothing to populate. */
+    private suspend fun prepareDefaultPlaylists(): Boolean {
         // Only populate if default playlists are enabled
         if (!appSettings.defaultPlaylistsEnabled.value) {
             Log.d(TAG, "Default playlists are disabled, skipping population")
-            return
+            return false
         }
         
         // If no songs loaded, nothing to populate
         if (_songs.value.isEmpty()) {
             Log.d(TAG, "No songs loaded, skipping playlist population")
-            return
+            return false
         }
         
         // Wait for filteredSongs flow to emit a value with data
@@ -1740,6 +1748,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (appSettings.showLikedInPlaylists.value) {
                 syncLikedPlaylistWithFavorites(_favoriteSongs.value)
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error syncing Liked playlist", e)
+        }
+        return true
+    }
+
+    private suspend fun populateSmartPlaylists() {
+        try {
             if (appSettings.smartPlaylistRecentlyAdded.value) {
                 populateRecentlyAddedPlaylist()
             }
