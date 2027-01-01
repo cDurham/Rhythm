@@ -22,6 +22,7 @@ import android.provider.MediaStore
 import android.util.Log
 import chromahub.rhythm.app.core.domain.backup.BackupPayload
 import chromahub.rhythm.app.core.domain.playlist.PlaylistDeletionTracker
+import chromahub.rhythm.app.core.domain.playlist.playlistChanges
 import chromahub.rhythm.app.core.domain.playlist.withPlaylistSongs
 import chromahub.rhythm.app.infrastructure.service.player.MissingLocalMediaClassifier
 import chromahub.rhythm.app.shared.data.model.AutoEQDatabase
@@ -3986,28 +3987,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     
                     val sanitizedPlaylists = currentPlaylists.map { playlistDeletionTracker.prunePlaylist(it) }
-                    sanitizedPlaylists.forEach { playlist ->
-                        val entity = PlaylistEntity(
-                            id = playlist.id,
-                            name = playlist.name,
-                            dateCreated = playlist.dateCreated,
-                            dateModified = playlist.dateModified,
-                            artworkUri = playlist.artworkUri?.toString()
-                        )
-                        playlistDao.insertPlaylist(entity)
-                        
-                        playlistDao.deleteSongsFromPlaylist(playlist.id)
-                        if (playlist.songs.isNotEmpty()) {
-                            val songEntities = playlist.songs.mapIndexed { index, song ->
-                                PlaylistSongEntity(
-                                    playlistId = playlist.id,
-                                    songId = song.id,
-                                    orderIndex = index
-                                )
-                            }
-                            songEntities.chunked(500).forEach { chunk ->
-                                playlistDao.insertPlaylistSongs(chunk)
-                            }
+                    val playlistChanges = playlistChanges(
+                        playlists = sanitizedPlaylists,
+                        storedPlaylists = dbPlaylists,
+                        storedSongs = playlistDao.getAllPlaylistSongs()
+                    )
+                    playlistChanges.playlists.forEach { playlistDao.insertPlaylist(it) }
+                    playlistChanges.songs.forEach { (playlistId, songEntities) ->
+                        playlistDao.deleteSongsFromPlaylist(playlistId)
+                        songEntities.chunked(500).forEach { chunk ->
+                            playlistDao.insertPlaylistSongs(chunk)
                         }
                     }
 
@@ -4018,8 +4007,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         isSongPresentLocally = ::isLocalSongPresentOnDisk
                     ).map { it.toEntity() }
 
-                    if (distinctDbSongEntities.isNotEmpty()) {
-                        distinctDbSongEntities.chunked(500).forEach { chunk ->
+                    val storedSongEntities = repository.songDao
+                        .getSongsByIds(distinctDbSongEntities.map { it.id })
+                        .toHashSet()
+                    val changedSongEntities = distinctDbSongEntities.filter { it !in storedSongEntities }
+                    if (changedSongEntities.isNotEmpty()) {
+                        changedSongEntities.chunked(500).forEach { chunk ->
                             repository.songDao.upsertAll(chunk)
                         }
                     }
