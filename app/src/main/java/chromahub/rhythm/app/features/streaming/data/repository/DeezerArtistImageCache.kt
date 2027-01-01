@@ -62,6 +62,15 @@ class DeezerArtistImageCache(
         failures[key] = clock()
     }
 
+    @Synchronized
+    fun clear() {
+        loaded = true
+        entries.clear()
+        failures.clear()
+        dirty = false
+        file?.delete()
+    }
+
     /** Writes pending entries to disk. Call off the main thread. */
     @Synchronized
     fun flush() {
