@@ -1600,7 +1600,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         
         // Step 6: Wait for filteredSongs to be ready and populate playlists
-        populateDefaultPlaylistsSafely()
+        // Step 2 already loaded the playlists; load again only if that failed
+        if (!isPlaylistsLoaded) loadSavedPlaylistsInternal()
+        populateLoadedDefaultPlaylists()
 
         // Step 7: Initialize queue state
         initializeQueueState()
@@ -1694,7 +1696,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun populateDefaultPlaylistsSafely() {
         // Ensure playlists are loaded from Room DB first before populating defaults
         loadSavedPlaylistsInternal()
+        populateLoadedDefaultPlaylists()
+    }
 
+    private suspend fun populateLoadedDefaultPlaylists() {
         // Only populate if default playlists are enabled
         if (!appSettings.defaultPlaylistsEnabled.value) {
             Log.d(TAG, "Default playlists are disabled, skipping population")
