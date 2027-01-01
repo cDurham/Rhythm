@@ -196,10 +196,6 @@ internal fun rememberLyricsPlaybackClock(
     LaunchedEffect(clockState, isPlaying, resetKey) {
         val core = LyricsClockCore(clockState.longValue)
         Log.d("LyricsClock", "start playing=$isPlaying initial=${clockState.longValue}")
-        var lastLoggedTarget = Long.MIN_VALUE
-        var lastLoggedNs = 0L
-        var framesSinceLog = 0
-        var lastLoggedValue = clockState.longValue
         while (true) {
             if (isPlaying) {
                 withFrameNanos { frameNs ->
@@ -207,25 +203,6 @@ internal fun rememberLyricsPlaybackClock(
                         latestOffset.value
                     val before = clockState.longValue
                     val next = core.onFrame(target, frameNs, playing = true)
-                    framesSinceLog++
-                    if (target != lastLoggedTarget) {
-                        Log.d(
-                            "LyricsClock",
-                            "sample t=${frameNs / 1_000_000} target=$target value=$next " +
-                                "prev=$before jump=${next - before} framesSinceLog=$framesSinceLog"
-                        )
-                        lastLoggedTarget = target
-                    }
-                    if (frameNs - lastLoggedNs >= 500_000_000L) {
-                        Log.d(
-                            "LyricsClock",
-                            "summary t=${frameNs / 1_000_000} target=$target value=$next " +
-                                "valueDelta=${next - lastLoggedValue} frames=$framesSinceLog"
-                        )
-                        lastLoggedNs = frameNs
-                        framesSinceLog = 0
-                        lastLoggedValue = next
-                    }
                     if (next < before) {
                         Log.d(
                             "LyricsClock",
