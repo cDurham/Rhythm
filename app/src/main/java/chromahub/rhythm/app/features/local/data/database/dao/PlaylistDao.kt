@@ -71,6 +71,9 @@ interface PlaylistDao {
     @Query("SELECT songId FROM playlist_songs WHERE playlistId = :playlistId ORDER BY orderIndex ASC")
     suspend fun getSongIdsForPlaylist(playlistId: String): List<String>
 
+    @Query("SELECT * FROM playlist_songs")
+    suspend fun getAllPlaylistSongs(): List<PlaylistSongEntity>
+
     @Transaction
     suspend fun updatePlaylistSongs(playlistId: String, playlistSongs: List<PlaylistSongEntity>) {
         deleteSongsFromPlaylist(playlistId)
