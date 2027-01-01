@@ -42,6 +42,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import chromahub.rhythm.app.core.domain.playback.PlaybackLoopStatsPolicy
+import chromahub.rhythm.app.core.domain.playback.StartedPlay
 import chromahub.rhythm.app.infrastructure.service.player.QueueTimelinePolicy
 import chromahub.rhythm.app.R
 import chromahub.rhythm.app.RhythmApplication
@@ -1148,6 +1149,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // Handle queue action choice from dialog
     fun handleQueueActionChoice(song: Song, clearQueue: Boolean) {
         _queueActionRequest.value = null
+        moveToRecentlyPlayedFront(song)
         if (clearQueue) {
             val keepShuffle = appSettings.keepShuffleOnSelection.value && _isShuffleEnabled.value
             // Replace queue with contextual queue or single song
@@ -1186,6 +1188,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                 currentQueueSongs.add(insertIndex, song)
 
+                expectStartedPlay(song)
                 val mediaItem = song.toMediaItem()
                 controller.addMediaItem(insertIndex, mediaItem)
 
@@ -1202,6 +1205,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 controller.prepare()
                 if (!canStartPlayback("handleQueueActionChoice")) return@let
                 controller.play()
+                updateRecentlyPlayed(song)
                 
                 _currentSong.value = song
                 _isPlaying.value = true
@@ -4558,6 +4562,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // Set when the service skips a missing local item; the next playlist change prunes it from the UI queue.
     private var pendingMissingItemQueueSync = false
 
+    private var startedPlay: StartedPlay? = null
+
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
@@ -4664,7 +4670,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
                 mediaItem?.mediaId != null &&
-                mediaItem.mediaId == _currentSong.value?.id
+                mediaItem.mediaId == _currentSong.value?.id &&
+                startedPlay?.takeQueueReplacement(mediaItem.mediaId) != true
             ) {
                 val controller = mediaController
                 val isRepeatOneSwap = PlaybackLoopStatsPolicy.shouldRecordPlaylistChangeAsLoopSwap(
@@ -4706,7 +4713,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     startPlaybackTracking(song.id)
                     
                     // Update recently played
-                    updateRecentlyPlayed(song)
+                    if (startedPlay?.isEcho(song.id, SystemClock.elapsedRealtime()) != true) {
+                        updateRecentlyPlayed(song)
+                    }
 
                     // Apply default playback speed if enabled for new songs
                     if (appSettings.useDefaultPlaybackSpeed.value) {
@@ -4847,8 +4856,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     ?: return
                 finalizePlaybackTracking()
                 _progress.value = 0f
+                // onMediaItemTransition also fires for a loop and counts the play
                 startPlaybackTracking(loopedSong.id)
-                updateRecentlyPlayed(loopedSong)
             }
         }
 
@@ -5495,6 +5504,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val targetControllerIndex = resolveControllerIndexForQueueSelection(song, index)
                 ?: index.coerceIn(0, (controller.mediaItemCount - 1).coerceAtLeast(0))
 
+            expectStartedPlay(song)
             controller.seekToDefaultPosition(targetControllerIndex)
             _currentQueue.value = _currentQueue.value.copy(currentIndex = index)
             _currentSong.value = song
@@ -5513,7 +5523,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             
             // Track song play for statistics
             updateRecentlyPlayed(song)
-            updateListeningStats(song)
         }
     }
 
@@ -5532,8 +5541,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _currentLyrics.value = null
         currentFetchingSongId = null
 
-        updateRecentlyPlayed(song)
-        updateListeningStats(song)
         if (appSettings.colorSource.value == "ALBUM_ART") {
             extractColorsFromAlbumArt(song)
         }
@@ -5543,6 +5550,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val shouldShowQueueDialog = appSettings.showQueueDialog.value
         val currentQueueSongs = _currentQueue.value.songs.toMutableList()
         val songIndexInQueue = currentQueueSongs.indexOfFirst { it.id == song.id }
+        val willAskUser = !shouldClearQueue && shouldShowQueueDialog &&
+            currentQueueSongs.isNotEmpty() && songIndexInQueue == -1
+        if (!willAskUser) moveToRecentlyPlayedFront(song)
 
         mediaController?.let { controller ->
             if (shouldClearQueue) {
@@ -5587,6 +5597,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             
+            expectStartedPlay(song)
             if (songIndexInQueue != -1) {
                 // Song is already in the queue, just play it
                 val targetControllerIndex = resolveControllerIndexForQueueSelection(song, songIndexInQueue)
@@ -5645,6 +5656,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             controller.prepare()
             if (!canStartPlayback("playSong.prepare")) return@let
             controller.play()
+            updateRecentlyPlayed(song)
 
             _currentSong.value = song
             _isPlaying.value = true
@@ -6009,18 +6021,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Call before the player commands of a play that is then counted with [updateRecentlyPlayed]. */
+    private fun expectStartedPlay(song: Song, replacesQueue: Boolean = false) {
+        startedPlay = StartedPlay(
+            fromMediaId = mediaController?.currentMediaItem?.mediaId,
+            toMediaId = song.id,
+            startedAtMs = SystemClock.elapsedRealtime(),
+            replacesQueue = replacesQueue
+        )
+    }
+
+    private fun moveToRecentlyPlayedFront(song: Song) {
+        _recentlyPlayed.value =
+            (listOf(song) + _recentlyPlayed.value.filterNot { it.id == song.id }).take(50)
+    }
+
     private fun updateRecentlyPlayed(song: Song) {
         viewModelScope.launch {
             try {
-                val currentList = _recentlyPlayed.value.toMutableList()
-                currentList.removeIf { it.id == song.id }
-                currentList.add(0, song)
-                if (currentList.size > 50) {
-                    currentList.removeAt(currentList.size - 1)
-                }
-                
                 // Update both the StateFlow and persistence
-                _recentlyPlayed.value = currentList
+                moveToRecentlyPlayedFront(song)
+                val currentList = _recentlyPlayed.value
                 appSettings.updateRecentlyPlayed(currentList.map { it.id })
                 appSettings.updateRecentlyPlayedSongCache(currentList)
                 appSettings.updateLastPlayedTimestamp(System.currentTimeMillis())
@@ -6320,6 +6341,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                             _currentQueue.value = Queue(currentQueueSongs, targetQueueIndex)
 
+                            expectStartedPlay(targetSong)
                             controller.seekToDefaultPosition(targetControllerIndex)
                             controller.prepare()
                             if (!canStartPlayback("insertQueueListAndPlay")) return@let
@@ -6330,7 +6352,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             _isFavorite.value = _favoriteSongs.value.contains(targetSong.id)
 
                             updateRecentlyPlayed(targetSong)
-                            updateListeningStats(targetSong)
                             startProgressUpdates()
                             saveQueueToPersistence()
 
@@ -6442,8 +6463,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             Log.d(TAG, "Set shuffle mode to $enableShuffle before building queue (useExoPlayerShuffle=$useExoPlayerShuffle)")
                         }
                         
-                        // Add all media items at once
-                        controller.addMediaItems(mediaItems)
+                        // Start at the chosen song so the first one is never reported as played
+                        expectStartedPlay(finalSongs[finalStartIndex], replacesQueue = true)
+                        controller.setMediaItems(mediaItems, finalStartIndex, C.TIME_UNSET)
                         
                         // Prepare BEFORE setting queue state for better sync
                         controller.prepare()
@@ -6461,8 +6483,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         // Save queue to persistence
                         saveQueueToPersistence()
                         
-                        // Start playback from the specified index
-                        controller.seekToDefaultPosition(finalStartIndex)
                         if (!canStartPlayback("playQueue.prepare")) return@withContext
                         controller.play()
                         
@@ -6474,7 +6494,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         // Add starting song to recently played and track play
                         startingSong?.let { 
                             updateRecentlyPlayed(it)
-                            updateListeningStats(it)
                         }
                         
                         // Update favorite status
@@ -6696,6 +6715,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         // Reset progress to 0 for immediate UI feedback
                         _progress.value = 0f
                         _currentSong.value = nextSong
+                        expectStartedPlay(nextSong)
                         updateRecentlyPlayed(nextSong)
                         _isFavorite.value = _favoriteSongs.value.contains(nextSong.id)
                         fetchLyricsForCurrentSong(forceRefresh = true)
@@ -6748,6 +6768,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
                             _progress.value = 0f
                             _currentSong.value = prevSong
+                            expectStartedPlay(prevSong)
                             updateRecentlyPlayed(prevSong)
                             _isFavorite.value = _favoriteSongs.value.contains(prevSong.id)
                             fetchLyricsForCurrentSong(forceRefresh = true)
@@ -9708,7 +9729,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         Log.d(TAG, "Playing external audio file: ${song.title}, URI: ${song.uri}, startPos=$startPositionMs")
         
         // Add to recently played list
-        updateRecentlyPlayed(song)
+        moveToRecentlyPlayedFront(song)
         
         // Create a media item from the song
         val mediaItem = song.toMediaItem()
@@ -9770,6 +9791,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         try {
             // Clear existing queue to avoid conflicts
             controller.clearMediaItems()
+            expectStartedPlay(song, replacesQueue = true)
             if (startPositionMs > 0L) {
                 controller.setMediaItem(mediaItem, startPositionMs)
             } else {
@@ -9783,6 +9805,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             controller.play()
+            updateRecentlyPlayed(song)
             
             // Update UI state
             _currentSong.value = song
