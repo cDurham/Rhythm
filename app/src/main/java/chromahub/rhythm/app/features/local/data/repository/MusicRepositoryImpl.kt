@@ -821,7 +821,8 @@ class MusicRepository(context: Context) {
         forceRefresh: Boolean = false,
         allowedFormats: Set<String>? = null,
         minimumBitrate: Int = 0,
-        minimumDuration: Long = 0L
+        minimumDuration: Long = 0L,
+        reuseUnchangedFileTags: Boolean = false
     ): List<Song> = withContext(Dispatchers.IO) {
         // Check MediaStore permissions before scanning
         val hasPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -843,11 +844,13 @@ class MusicRepository(context: Context) {
 
         val appSettings = AppSettings.getInstance(context)
         var shouldForceRefresh = forceRefresh
+        var shouldReuseFileTags = reuseUnchangedFileTags
 
         if (appSettings.consumePendingFullMediaRescanRequest()) {
             Log.i(TAG, "Pending full media rescan detected, invalidating persistent library caches")
             invalidatePersistentLibraryCachesForForcedRescan()
             shouldForceRefresh = true
+            shouldReuseFileTags = false
         }
 
         // Check in-memory cache first
@@ -890,7 +893,8 @@ class MusicRepository(context: Context) {
         val scanned = mediaScanEngine.performScan(
             forceRefresh = shouldForceRefresh,
             allowedFormats = allowedFormats,
-            minimumDuration = minimumDuration
+            minimumDuration = minimumDuration,
+            reuseUnchangedFileTags = shouldReuseFileTags
         )
         cachedSongs = scanned
         cacheTimestamp = System.currentTimeMillis()
@@ -2366,7 +2370,8 @@ class MusicRepository(context: Context) {
     suspend fun refreshMusicData(
         allowedFormats: Set<String>? = null,
         minimumBitrate: Int = 0,
-        minimumDuration: Long = 0L
+        minimumDuration: Long = 0L,
+        reuseUnchangedFileTags: Boolean = false
     ): Triple<List<Song>, List<Album>, List<Artist>> {
         Log.d(TAG, "Refreshing music data...")
         
@@ -2384,7 +2389,8 @@ class MusicRepository(context: Context) {
             forceRefresh = true,
             allowedFormats = allowedFormats,
             minimumBitrate = minimumBitrate,
-            minimumDuration = minimumDuration
+            minimumDuration = minimumDuration,
+            reuseUnchangedFileTags = reuseUnchangedFileTags
         )
         val albums = loadAlbums()
         val artists = loadArtists()
