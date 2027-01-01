@@ -27,7 +27,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,7 +46,7 @@ import androidx.graphics.shapes.Morph
 import chromahub.rhythm.app.shared.presentation.components.common.M3CircularLoader
 import chromahub.rhythm.app.shared.presentation.components.icons.Icon
 import chromahub.rhythm.app.shared.presentation.components.icons.RhythmIcons
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Play/pause button with M3 & M3 Expressive motion specifications:
@@ -93,16 +95,20 @@ fun MorphingPlayPauseButton(
     )
 
     val rotationAngle = remember { Animatable(0f) }
+    val isCovered by rememberUpdatedState(LocalMiniPlayerCovered.current)
 
     LaunchedEffect(isPlaying, isExpressive) {
         if (!isExpressive) return@LaunchedEffect
 
         if (isPlaying) {
-            while (isActive) {
-                rotationAngle.animateTo(
-                    targetValue = rotationAngle.value + 360f,
-                    animationSpec = tween(durationMillis = 14000, easing = LinearEasing)
-                )
+            // Not an effect key: restarting while paused would replay the spin-down below.
+            snapshotFlow { isCovered }.collectLatest { covered ->
+                while (!covered) {
+                    rotationAngle.animateTo(
+                        targetValue = rotationAngle.value + 360f,
+                        animationSpec = tween(durationMillis = 14000, easing = LinearEasing)
+                    )
+                }
             }
         } else {
             if (rotationAngle.value > 0f) {

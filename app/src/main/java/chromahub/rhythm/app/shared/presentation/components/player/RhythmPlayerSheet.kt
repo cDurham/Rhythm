@@ -368,19 +368,21 @@ fun RhythmPlayerSheet(
                 Box(
                     modifier = miniPlayerContainerModifier
                 ) {
-                    MiniPlayer(
-                        song = song,
-                        isPlaying = isPlaying,
-                        progress = progress,
-                        onPlayPause = onPlayPause,
-                        onPlayerClick = onExpand,
-                        onSkipNext = onSkipNext,
-                        onSkipPrevious = onSkipPrevious,
-                        onDismiss = onMiniPlayerDismiss,
-                        isMediaLoading = isMediaLoading,
-                        verticalDragEnabled = false,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    CompositionLocalProvider(LocalMiniPlayerCovered provides !isBelowQuarterExpansion) {
+                        MiniPlayer(
+                            song = song,
+                            isPlaying = isPlaying,
+                            progress = progress,
+                            onPlayPause = onPlayPause,
+                            onPlayerClick = onExpand,
+                            onSkipNext = onSkipNext,
+                            onSkipPrevious = onSkipPrevious,
+                            onDismiss = onMiniPlayerDismiss,
+                            isMediaLoading = isMediaLoading,
+                            verticalDragEnabled = false,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 Box(

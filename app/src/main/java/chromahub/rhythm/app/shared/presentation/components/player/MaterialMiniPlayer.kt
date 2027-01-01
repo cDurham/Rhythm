@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,7 +83,9 @@ import chromahub.rhythm.app.shared.presentation.components.common.ExpressiveShap
 import chromahub.rhythm.app.shared.presentation.components.common.ExpressiveShapes
 import chromahub.rhythm.app.shared.presentation.components.common.ProgressStyle
 import chromahub.rhythm.app.shared.presentation.components.common.StyledProgressBar
+import chromahub.rhythm.app.shared.presentation.components.common.ThumbStyle
 import chromahub.rhythm.app.shared.presentation.components.common.rememberExpressiveShapeFor
+import chromahub.rhythm.app.shared.presentation.components.common.styledProgressBarContainerHeight
 import chromahub.rhythm.app.shared.presentation.components.icons.Icon
 import chromahub.rhythm.app.shared.presentation.components.icons.RhythmIcons
 import chromahub.rhythm.app.util.HapticType
@@ -113,6 +116,17 @@ private fun MiniPlayerStyledProgressBar(
     trackColor: Color,
     modifier: Modifier = Modifier
 ) {
+    if (LocalMiniPlayerCovered.current) {
+        val coveredHeight = styledProgressBarContainerHeight(
+            style = style,
+            height = height,
+            showThumb = false,
+            thumbStyle = ThumbStyle.NONE,
+            hasSeekGesture = false
+        )
+        Spacer(modifier = modifier.height(coveredHeight))
+        return
+    }
     val animatedProgress by animateFloatAsState(
         targetValue = progress().coerceIn(0f, 1f),
         animationSpec = spring(stiffness = Spring.StiffnessLow),
@@ -138,7 +152,11 @@ private fun MiniPlayerTimeChip(
     useHoursFormat: Boolean,
     isCompactHeight: Boolean
 ) {
-    val currentProgress = progress()
+    val currentProgress = if (LocalMiniPlayerCovered.current) {
+        Snapshot.withoutReadObservation { progress() }
+    } else {
+        progress()
+    }
     if (song == null || currentProgress <= 0f) return
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
