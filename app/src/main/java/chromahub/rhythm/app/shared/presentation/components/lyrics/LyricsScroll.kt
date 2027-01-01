@@ -8,7 +8,9 @@ package chromahub.rhythm.app.shared.presentation.components.lyrics
 import android.util.Log
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -19,6 +21,32 @@ private fun LazyListState.anchorPx(): Int =
 
 private fun LazyListState.scrollOffsetForAnchor(anchor: Int): Int = -anchor
 
+private data class FollowState(val target: Int, val targetVisible: Boolean, val delta: Float)
+
+private fun LazyListState.followState(target: Int, shouldFollow: Boolean): FollowState? {
+    val total = layoutInfo.totalItemsCount
+    if (target < 0 || total == 0 || !shouldFollow) return null
+    val boundedTarget = target.coerceIn(0, total - 1)
+
+    val anchor = anchorPx()
+    val visible = layoutInfo.visibleItemsInfo
+    val targetInfo = visible.firstOrNull { it.index == boundedTarget }
+    val delta = if (targetInfo != null) {
+        (targetInfo.offset - anchor).toFloat()
+    } else {
+        val averageHeight = if (visible.isEmpty()) 140f
+        else visible.sumOf { it.size }.toFloat() / visible.size
+        val first = visible.firstOrNull()
+        val estimate = if (first == null) {
+            (boundedTarget - firstVisibleItemIndex) * averageHeight
+        } else {
+            first.offset + (boundedTarget - first.index) * averageHeight
+        }
+        estimate - anchor
+    }
+    return FollowState(boundedTarget, targetInfo != null, delta)
+}
+
 internal suspend fun LazyListState.followLyricsAnchor(
     targetIndex: () -> Int,
     timeToNextLineMs: () -> Long,
@@ -28,52 +56,47 @@ internal suspend fun LazyListState.followLyricsAnchor(
     var lastFrameNs = 0L
     var lastLoggedTarget = -1
 
+    // A pending frame redraws the whole window, so none is requested until something moves again.
+    suspend fun awaitChange() {
+        val settled = followState(targetIndex(), shouldFollow())
+        snapshotFlow { followState(targetIndex(), shouldFollow()) }.first { it != settled }
+        lastFrameNs = 0L
+    }
+
     while (true) {
         val frameNs = withFrameNanos { it }
         val dtMs = if (lastFrameNs == 0L) 16.0
         else ((frameNs - lastFrameNs) / 1_000_000.0).coerceIn(1.0, 64.0)
         lastFrameNs = frameNs
 
-        val target = targetIndex()
-        val total = layoutInfo.totalItemsCount
-        if (target < 0 || total == 0 || !shouldFollow()) continue
-        val boundedTarget = target.coerceIn(0, total - 1)
-
-        if (boundedTarget != lastLoggedTarget) {
-            Log.d(
-                "LyricsScroll",
-                "follow target=$boundedTarget first=$firstVisibleItemIndex " +
-                    "pace=${timeToNextLineMs()} items=$total"
-            )
-            lastLoggedTarget = boundedTarget
-        }
-
-        val anchor = anchorPx()
-        val targetInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == boundedTarget }
-
-        if (noAnimation()) {
-            if (targetInfo == null || abs(targetInfo.offset - anchor) > 1) {
-                scrollToItem(boundedTarget, scrollOffsetForAnchor(anchor))
-            }
+        val state = followState(targetIndex(), shouldFollow())
+        if (state == null) {
+            awaitChange()
             continue
         }
 
-        val delta = if (targetInfo != null) {
-            (targetInfo.offset - anchor).toFloat()
-        } else {
-            val visible = layoutInfo.visibleItemsInfo
-            val averageHeight = if (visible.isEmpty()) 140f
-            else visible.sumOf { it.size }.toFloat() / visible.size
-            val first = visible.firstOrNull()
-            val estimate = if (first == null) {
-                (boundedTarget - firstVisibleItemIndex) * averageHeight
-            } else {
-                first.offset + (boundedTarget - first.index) * averageHeight
-            }
-            estimate - anchor
+        if (state.target != lastLoggedTarget) {
+            Log.d(
+                "LyricsScroll",
+                "follow target=${state.target} first=$firstVisibleItemIndex " +
+                    "pace=${timeToNextLineMs()} items=${layoutInfo.totalItemsCount}"
+            )
+            lastLoggedTarget = state.target
         }
 
-        if (abs(delta) <= 0.5f) continue
+        val delta = state.delta
+        if (noAnimation()) {
+            if (!state.targetVisible || abs(delta) > 1f) {
+                scrollToItem(state.target, scrollOffsetForAnchor(anchorPx()))
+            }
+            awaitChange()
+            continue
+        }
+
+        if (abs(delta) <= 0.5f) {
+            awaitChange()
+            continue
+        }
 
         val paceMs = timeToNextLineMs().coerceIn(60L, 4_000L)
         val tauMs = (paceMs * 0.30).coerceIn(45.0, 220.0)
@@ -84,6 +107,7 @@ internal suspend fun LazyListState.followLyricsAnchor(
         step = step.coerceIn(-maxStep, maxStep)
         if (abs(step) > abs(delta)) step = delta
 
-        scrollBy(step)
+        // The first lines sit above the anchor and can never reach it.
+        if (scrollBy(step) == 0f) awaitChange()
     }
 }
