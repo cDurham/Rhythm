@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,7 +243,8 @@ fun WaveSlider(
         contentAlignment = Alignment.Center
     ) {
         LinearWavyProgressIndicator(
-            progress = { renderedNormalizedProgress.floatValue },
+            // Material also reads progress for semantics, so observe it only while drawing (amplitude).
+            progress = { Snapshot.withoutReadObservation { renderedNormalizedProgress.floatValue } },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = trackEdgePadding.coerceAtLeast(0.dp))
@@ -253,7 +255,7 @@ fun WaveSlider(
             trackStroke = stroke,
             gapSize = thumbRadius + 4.dp,
             stopSize = 3.dp,
-            amplitude = { progress -> if (progress > 0f) animatedAmplitude else 0f },
+            amplitude = { if (renderedNormalizedProgress.floatValue > 0f) animatedAmplitude else 0f },
             wavelength = wavelength,
             waveSpeed = waveSpeed
         )
