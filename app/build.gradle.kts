@@ -338,7 +338,7 @@ dependencies {
     implementation(libs.androidx.paging.compose)
 
     // Baseline Profile – installer ensures the .prof asset is loaded into ART on first launch.
-    // AGP 9.x natively picks up app/src/main/baseline-prof/baseline-prof.txt without any
+    // AGP 9.x natively picks up app/src/main/baseline-prof.txt (exactly this path) without any
     // additional plugin wiring; the baselineProfile() configuration is not available without
     // the standalone plugin (which is AGP 8.x only).
     implementation(libs.androidx.profileinstaller)
