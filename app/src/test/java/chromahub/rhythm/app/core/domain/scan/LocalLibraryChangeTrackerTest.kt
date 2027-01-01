@@ -63,4 +63,35 @@ class LocalLibraryChangeTrackerTest {
         assertFalse(noOpDiff.hasChanges)
         assertEquals(1, noOpDiff.unchangedCount)
     }
+
+    @Test
+    fun isSameFileVersion_onlyWhenEverythingMediaStoreReportsIsUnchanged() {
+        val existing = entity("1", "Title", 1_700_000_000_000L)
+        fun same(
+            path: String = "/Music/1.flac",
+            dateModified: Long = 1_700_000_000_000L,
+            title: String = "Title",
+            artist: String = "Artist",
+            album: String = "Album",
+            albumId: String = "alb",
+            duration: Long = 180_000L
+        ) = LocalLibraryChangeTracker.isSameFileVersion(
+            existing, path, dateModified, title, artist, album, albumId, duration
+        )
+
+        assertTrue(same())
+        assertFalse("retagged at the same size", same(dateModified = 1_700_000_001_000L))
+        assertFalse("renamed or moved, which keeps the modified date", same(path = "/Music/new/1.flac"))
+        assertFalse("id taken over by another file", same(title = "Other"))
+        assertFalse(same(artist = "Other"))
+        assertFalse(same(album = "Other"))
+        assertFalse(same(albumId = "other"))
+        assertFalse(same(duration = 181_000L))
+        assertFalse(
+            "unknown modified date",
+            LocalLibraryChangeTracker.isSameFileVersion(
+                entity("1", "Title", 0L), "/Music/1.flac", 0L, "Title", "Artist", "Album", "alb", 180_000L
+            )
+        )
+    }
 }
