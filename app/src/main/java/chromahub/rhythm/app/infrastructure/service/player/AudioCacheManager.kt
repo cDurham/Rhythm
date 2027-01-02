@@ -21,6 +21,9 @@ import java.io.File
  */
 @OptIn(UnstableApi::class)
 object AudioCacheManager {
+    /** The player never reads the tags at the very end of some MP3s, so those bytes are never cached. */
+    private const val UNREAD_TAIL_BYTES = 4096L
+
     private var simpleCache: SimpleCache? = null
 
     @Synchronized
@@ -49,7 +52,7 @@ object AudioCacheManager {
         val cache = getCache(context)
         return cache.keys.filter { key ->
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
-            length != C.LENGTH_UNSET.toLong() && cache.isCached(key, 0, length)
+            length != C.LENGTH_UNSET.toLong() && cache.getCachedLength(key, 0, length) >= length - UNREAD_TAIL_BYTES
         }.mapNotNull { key -> StreamCacheKey.forAnyQuality(key)?.let { it to key } }.toMap()
     }
 

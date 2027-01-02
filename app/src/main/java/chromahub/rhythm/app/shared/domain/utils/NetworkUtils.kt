@@ -15,14 +15,21 @@ import android.net.NetworkCapabilities
 object NetworkUtils {
     
     /**
-     * Check if the device is connected to the internet.
+     * Check if the device is connected to the internet. A VPN stays connected in airplane mode, so
+     * it only counts when there is another network for it to run over.
      */
+    @Suppress("DEPRECATION")
     fun isNetworkAvailable(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = connectivityManager.activeNetwork ?: return false
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-        
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+            connectivityManager.allNetworks.mapNotNull(connectivityManager::getNetworkCapabilities).any {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            }
     }
     
     /**

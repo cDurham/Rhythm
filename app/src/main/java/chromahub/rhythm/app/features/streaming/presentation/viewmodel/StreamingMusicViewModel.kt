@@ -74,6 +74,7 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
     companion object {
         private const val AUTH_PING_RETRIES = 3
         private const val AUTH_PING_RETRY_DELAY_MS = 800L
+        private const val SLOW_SERVER_MS = 3_000L
     }
     private val serviceSessionRepository = StreamingServiceSessionRepository(application)
     val repository = StreamingMusicModule.provideStreamingMusicRepository(application)
@@ -154,57 +155,59 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
                 override fun onAvailable(network: Network) {
                     networkLostJob?.cancel()
                     networkAvailableJob?.cancel()
+                    if (!NetworkUtils.isNetworkAvailable(getApplication())) {
+                        recheckNetwork()
+                        return
+                    }
                     _isOnline.value = true
                     updateOnlineStatus(true)
-                    if (appSettings.appMode.value != "STREAMING" || appSettings.offlineMode.value) return
-
-                    networkAvailableJob = viewModelScope.launch {
-                        delay(1000)
-                        if (!NetworkUtils.isNetworkAvailable(getApplication())) return@launch
-                        val serviceId = appSettings.streamingService.value
-                        if (serviceSessionRepository.isConnected(serviceId)) {
-                            val connected = checkAndSyncAuthentication(serviceId, forceCheck = true)
-                            if (connected) {
-                                loadHomeContent()
-                                loadLibrary()
-                            }
-                        }
-                    }
+                    reconnect()
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    if (hasInternet) {
-                        networkLostJob?.cancel()
-                        if (!_isOnline.value) {
-                            _isOnline.value = true
-                            updateOnlineStatus(true)
-                        }
-                    } else {
-                        networkAvailableJob?.cancel()
-                        _isOnline.value = false
-                        updateOnlineStatus(false)
-                        switchToDownloadedMode()
-                    }
+                    if (networkLostJob?.isActive != true) recheckNetwork()
                 }
 
                 override fun onLost(network: Network) {
                     networkAvailableJob?.cancel()
-                    networkLostJob?.cancel()
-                    networkLostJob = viewModelScope.launch {
-                        // Right after the loss Android can still report the lost network as active.
-                        delay(1000)
-                        if (NetworkUtils.isNetworkAvailable(getApplication())) return@launch
-                        _isOnline.value = false
-                        updateOnlineStatus(false)
-                        switchToDownloadedMode()
-                    }
+                    recheckNetwork()
                 }
             }
             networkCallback = callback
             connectivityManager?.registerDefaultNetworkCallback(callback)
         } catch (e: Exception) {
             Log.w("StreamingMusicViewModel", "Failed to register network callback", e)
+        }
+    }
+
+    private fun recheckNetwork() {
+        networkLostJob?.cancel()
+        networkLostJob = viewModelScope.launch {
+            // Right after a change Android can still report the old network as active.
+            delay(1000)
+            val isOnline = NetworkUtils.isNetworkAvailable(getApplication())
+            if (isOnline == _isOnline.value) return@launch
+            _isOnline.value = isOnline
+            updateOnlineStatus(isOnline)
+            if (isOnline) {
+                reconnect()
+            } else {
+                networkAvailableJob?.cancel()
+                switchToDownloadedMode()
+            }
+        }
+    }
+
+    private fun reconnect() {
+        if (appSettings.appMode.value != "STREAMING" || appSettings.offlineMode.value) return
+        networkAvailableJob = viewModelScope.launch {
+            delay(1000)
+            if (!NetworkUtils.isNetworkAvailable(getApplication())) return@launch
+            val serviceId = appSettings.streamingService.value
+            if (serviceSessionRepository.isConnected(serviceId) && checkAndSyncAuthentication(serviceId, forceCheck = true)) {
+                loadHomeContent()
+                loadLibrary()
+            }
         }
     }
 
@@ -2304,27 +2307,36 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
 
         val wasAlreadyAuthenticated = _isAuthenticated.value
         var connected = false
+        // An unreachable server can take a minute to fail; the saved songs should not wait for it.
+        val slowServerJob = if (wasAlreadyAuthenticated) null else viewModelScope.launch {
+            delay(SLOW_SERVER_MS)
+            switchToDownloadedMode()
+        }
 
-        for (attempt in 0 until retries) {
-            val authJob = kotlinx.coroutines.withTimeoutOrNull(6000L) {
-                try {
-                    when (normalizedServiceId) {
-                        "SUBSONIC" -> providerRepository?.authenticate() == true
-                        "JELLYFIN" -> providerRepository?.authenticate() == true
-                        else -> false
+        try {
+            for (attempt in 0 until retries) {
+                val authJob = kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                    try {
+                        when (normalizedServiceId) {
+                            "SUBSONIC" -> providerRepository?.authenticate() == true
+                            "JELLYFIN" -> providerRepository?.authenticate() == true
+                            else -> false
+                        }
+                    } catch (e: Exception) {
+                        Log.w("StreamingMusicViewModel", "Auth ping attempt $attempt failed", e)
+                        false
                     }
-                } catch (e: Exception) {
-                    Log.w("StreamingMusicViewModel", "Auth ping attempt $attempt failed", e)
-                    false
+                }
+                if (authJob == true) {
+                    connected = true
+                    break
+                }
+                if (attempt < retries - 1) {
+                    delay(AUTH_PING_RETRY_DELAY_MS)
                 }
             }
-            if (authJob == true) {
-                connected = true
-                break
-            }
-            if (attempt < retries - 1) {
-                delay(AUTH_PING_RETRY_DELAY_MS)
-            }
+        } finally {
+            slowServerJob?.cancel()
         }
 
         if (connected) {
