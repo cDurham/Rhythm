@@ -497,6 +497,7 @@ class AppSettings private constructor(context: Context) {
         private const val KEY_STREAMING_QUALITY = "streaming_quality" // "LOW", "MEDIUM", "HIGH", "LOSSLESS"
         private const val KEY_ALLOW_CELLULAR_STREAMING = "allow_cellular_streaming"
         private const val KEY_OFFLINE_MODE = "offline_mode"
+        private const val KEY_STREAM_CACHE_MB = "stream_cache_mb"
         private const val KEY_REMEMBER_STREAMING_PASSWORDS = "remember_streaming_passwords"
         private const val KEY_UNIFIED_LIBRARY_ENABLED = "unified_library_enabled"
         
@@ -1288,6 +1289,10 @@ class AppSettings private constructor(context: Context) {
     
     private val _offlineMode = MutableStateFlow(prefs.getBoolean(KEY_OFFLINE_MODE, false))
     val offlineMode: StateFlow<Boolean> = _offlineMode.asStateFlow()
+
+    /** Space for streamed songs. The ones played last stay and play with no connection. */
+    private val _streamCacheMb = MutableStateFlow(prefs.getInt(KEY_STREAM_CACHE_MB, 2048))
+    val streamCacheMb: StateFlow<Int> = _streamCacheMb.asStateFlow()
 
     private val _rememberStreamingPasswords = MutableStateFlow(prefs.getBoolean(KEY_REMEMBER_STREAMING_PASSWORDS, true))
     val rememberStreamingPasswords: StateFlow<Boolean> = _rememberStreamingPasswords.asStateFlow()
@@ -3271,6 +3276,11 @@ private val _autoCheckForUpdates = MutableStateFlow(prefs.getBoolean(KEY_AUTO_CH
     fun setOfflineMode(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_OFFLINE_MODE, enabled) }
         _offlineMode.value = enabled
+    }
+
+    fun setStreamCacheMb(megabytes: Int) {
+        prefs.edit { putInt(KEY_STREAM_CACHE_MB, megabytes) }
+        _streamCacheMb.value = megabytes
     }
 
     fun setRememberStreamingPasswords(enabled: Boolean) {

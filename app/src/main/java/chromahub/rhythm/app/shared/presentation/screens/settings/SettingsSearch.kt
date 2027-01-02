@@ -1726,6 +1726,15 @@ fun buildSettingsSearchIndex(context: Context): List<SearchableSettingItem> {
             route = SettingsRoutes.GO_SETTINGS,
             parentScreen = context.getString(R.string.exp_go_mode)
         ))
+        add(SearchableSettingItem(
+            id = "go_stream_cache_size",
+            title = context.getString(R.string.streaming_cache_size),
+            description = context.getString(R.string.streaming_cache_size_sheet_desc),
+            keywords = listOf("offline", "cache", "recently played", "storage", "no connection", "go settings"),
+            icon = MaterialSymbolIcon("history"),
+            route = SettingsRoutes.GO_SETTINGS,
+            parentScreen = context.getString(R.string.exp_go_mode)
+        ))
         
         // ======================== THEME CUSTOMIZATION SCREEN ========================
         add(SearchableSettingItem(

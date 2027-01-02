@@ -1063,6 +1063,7 @@ private fun LocalNavigationContent(
     val streamingDownloadedSongs by streamingMusicViewModel.downloadedSongs.collectAsState()
     val streamingDownloadedAlbums by streamingMusicViewModel.downloadedAlbums.collectAsState()
     val streamingDownloadedArtists by streamingMusicViewModel.downloadedArtists.collectAsState()
+    val streamingOfflineLibrary by streamingMusicViewModel.offlineLibrary.collectAsState()
     val streamingAllSongs by streamingMusicViewModel.allSongs.collectAsState()
     val streamingDownloadingSongIds by streamingMusicViewModel.downloadingSongIds.collectAsState()
     val streamingBulkDownload by streamingMusicViewModel.bulkDownload.collectAsState()
@@ -1106,8 +1107,8 @@ private fun LocalNavigationContent(
     val streamingServiceConnected = remember(streamingSessions, streamingServiceId, isEffectivelyOffline) {
         streamingSessions[streamingServiceId]?.isConnected == true && !isEffectivelyOffline
     }
-    val streamingSongById by rememberOffMain(emptyMap<String, StreamingSong>(), streamingAllSongs, streamingRecommendations, streamingLikedSongs, streamingDownloadedSongs) {
-        (streamingAllSongs + streamingRecommendations + streamingLikedSongs + streamingDownloadedSongs)
+    val streamingSongById by rememberOffMain(emptyMap<String, StreamingSong>(), streamingAllSongs, streamingRecommendations, streamingLikedSongs, streamingDownloadedSongs, streamingOfflineLibrary) {
+        (streamingAllSongs + streamingRecommendations + streamingLikedSongs + streamingDownloadedSongs + streamingOfflineLibrary.songs)
             .distinctBy { it.id }
             .associateBy { it.id }
     }
@@ -1121,9 +1122,9 @@ private fun LocalNavigationContent(
                 streamingMusicViewModel.playQueue(originals, startIndex, shuffle, pinStartIndex = shuffle)
             }
         }
-    val streamingMappedSongs by rememberOffMain(emptyList<chromahub.rhythm.app.shared.data.model.Song>(), streamingServiceConnected, streamingAllSongs, streamingRecommendations, streamingLikedSongs, streamingDownloadedSongs) {
+    val streamingMappedSongs by rememberOffMain(emptyList<chromahub.rhythm.app.shared.data.model.Song>(), streamingServiceConnected, streamingAllSongs, streamingRecommendations, streamingLikedSongs, streamingDownloadedSongs, streamingOfflineLibrary) {
         val base = if (!streamingServiceConnected) {
-            streamingDownloadedSongs
+            streamingOfflineLibrary.songs
         } else if (streamingAllSongs.isNotEmpty()) {
             (streamingAllSongs + streamingDownloadedSongs).distinctBy { it.id }
         } else {
@@ -1131,17 +1132,17 @@ private fun LocalNavigationContent(
         }
         base.map { it.toLibrarySong() }
     }
-    val streamingMappedAlbums = remember(streamingServiceConnected, streamingSavedAlbums, streamingNewReleases, streamingDownloadedAlbums) {
+    val streamingMappedAlbums = remember(streamingServiceConnected, streamingSavedAlbums, streamingNewReleases, streamingDownloadedAlbums, streamingOfflineLibrary) {
         val base = if (!streamingServiceConnected) {
-            streamingDownloadedAlbums
+            streamingOfflineLibrary.albums
         } else {
             (streamingSavedAlbums + streamingNewReleases + streamingDownloadedAlbums).distinctBy { it.id }
         }
         base.map { it.toLibraryAlbum(emptyList()) }
     }
-    val streamingMappedArtists by rememberOffMain(emptyList<chromahub.rhythm.app.shared.data.model.Artist>(), streamingServiceConnected, streamingFollowedArtists, streamingAllSongs, streamingDownloadedArtists, streamingDownloadedSongs) {
+    val streamingMappedArtists by rememberOffMain(emptyList<chromahub.rhythm.app.shared.data.model.Artist>(), streamingServiceConnected, streamingFollowedArtists, streamingAllSongs, streamingDownloadedArtists, streamingDownloadedSongs, streamingOfflineLibrary) {
         val baseArtists = if (!streamingServiceConnected) {
-            streamingDownloadedArtists
+            streamingOfflineLibrary.artists
         } else if (streamingFollowedArtists.isNotEmpty() || streamingDownloadedArtists.isNotEmpty()) {
             (streamingFollowedArtists + streamingDownloadedArtists).distinctBy { it.id }
         } else {

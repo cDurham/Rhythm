@@ -192,6 +192,8 @@ class RhythmApplication : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(imageOkHttpClient)
+            // Navidrome sends no-cache for covers, which would make every cached one need the server.
+            .respectCacheHeaders(false)
             .components {
                 add(chromahub.rhythm.app.util.coil.AudioArtworkKeyer())
                 add(chromahub.rhythm.app.util.coil.StreamingArtworkKeyer())

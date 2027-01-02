@@ -89,6 +89,7 @@ fun GoSettingsScreen(
     val selectedService by appSettings.streamingService.collectAsState()
     val streamingQuality by appSettings.streamingQuality.collectAsState()
     val allowCellularStreaming by appSettings.allowCellularStreaming.collectAsState()
+    val streamCacheMb by appSettings.streamCacheMb.collectAsState()
     val appMode by appSettings.appMode.collectAsState()
 
     // Entrance animation
@@ -123,6 +124,7 @@ fun GoSettingsScreen(
 
     var showServiceSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
+    var showStreamCacheSheet by remember { mutableStateOf(false) }
     var pendingServiceSelection by remember { mutableStateOf<String?>(null) }
 
     CollapsibleHeaderScreen(
@@ -235,6 +237,12 @@ fun GoSettingsScreen(
                                     onCheckedChange = { appSettings.setAllowCellularStreaming(it) }
                                 )
                             }
+                        ),
+                        Material3SettingsItem(
+                            icon = MaterialSymbolIcon("history"),
+                            title = { Text(text = stringResource(R.string.streaming_cache_size)) },
+                            description = { Text(text = streamCacheLabel(streamCacheMb)) },
+                            onClick = { showStreamCacheSheet = true }
                         )
                     )
                 )
@@ -331,13 +339,33 @@ fun GoSettingsScreen(
     }
 
     if (showQualitySheet) {
-        QualitySelectionBottomSheet(
-            selectedQuality = streamingQuality.uppercase(),
+        OptionSelectionBottomSheet(
+            title = stringResource(R.string.streaming_settings_quality),
+            subtitle = stringResource(R.string.streaming_settings_quality_sheet_desc),
+            icon = "high_quality",
+            options = streamingQualityOptions.map { it.value to stringResource(it.titleRes) },
+            selected = streamingQuality.uppercase(),
             onDismiss = { showQualitySheet = false },
             onSelect = { quality ->
                 HapticUtils.performHapticFeedback(context, haptics, HapticType.LIGHT)
                 viewModel.setStreamingQuality(StreamingQuality.valueOf(quality))
                 showQualitySheet = false
+            }
+        )
+    }
+
+    if (showStreamCacheSheet) {
+        OptionSelectionBottomSheet(
+            title = stringResource(R.string.streaming_cache_size),
+            subtitle = stringResource(R.string.streaming_cache_size_sheet_desc),
+            icon = "history",
+            options = streamCacheOptionsMb.map { it to streamCacheLabel(it) },
+            selected = streamCacheMb,
+            onDismiss = { showStreamCacheSheet = false },
+            onSelect = { megabytes ->
+                HapticUtils.performHapticFeedback(context, haptics, HapticType.LIGHT)
+                appSettings.setStreamCacheMb(megabytes)
+                showStreamCacheSheet = false
             }
         )
     }
@@ -591,10 +619,14 @@ private fun ServiceSelectionBottomSheet(
 }
 
 @Composable
-private fun QualitySelectionBottomSheet(
-    selectedQuality: String,
+private fun <T> OptionSelectionBottomSheet(
+    title: String,
+    subtitle: String,
+    icon: String,
+    options: List<Pair<T, String>>,
+    selected: T,
     onDismiss: () -> Unit,
-    onSelect: (String) -> Unit
+    onSelect: (T) -> Unit
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
 
@@ -608,8 +640,8 @@ private fun QualitySelectionBottomSheet(
         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
     ) {
         StandardBottomSheetHeader(
-            title = stringResource(R.string.streaming_settings_quality),
-            subtitle = stringResource(R.string.streaming_settings_quality_sheet_desc),
+            title = title,
+            subtitle = subtitle,
             visible = true
         )
 
@@ -626,12 +658,12 @@ private fun QualitySelectionBottomSheet(
                     .padding(start = 24.dp, end = 24.dp + endPadding, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                streamingQualityOptions.forEachIndexed { index, option ->
-                    val isSelected = selectedQuality == option.value
+                options.forEachIndexed { index, (value, label) ->
+                    val isSelected = selected == value
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = if (isSelected) ActiveItemShape else groupedBottomSheetItemShape(index, streamingQualityOptions.size),
+                        shape = if (isSelected) ActiveItemShape else groupedBottomSheetItemShape(index, options.size),
                         colors = CardDefaults.cardColors(
                             containerColor = if (isSelected) {
                                 MaterialTheme.colorScheme.primaryContainer
@@ -639,7 +671,7 @@ private fun QualitySelectionBottomSheet(
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             }
                         ),
-                        onClick = { onSelect(option.value) }
+                        onClick = { onSelect(value) }
                     ) {
                         Row(
                             modifier = Modifier
@@ -649,7 +681,7 @@ private fun QualitySelectionBottomSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = MaterialSymbolIcon("high_quality"),
+                                imageVector = MaterialSymbolIcon(icon),
                                 contentDescription = null,
                                 tint = if (isSelected) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
@@ -661,7 +693,7 @@ private fun QualitySelectionBottomSheet(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = stringResource(id = option.titleRes),
+                                    text = label,
                                     style = MaterialTheme.typography.bodyLarge,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -689,6 +721,11 @@ private fun QualitySelectionBottomSheet(
         }
     }
 }
+
+private val streamCacheOptionsMb = listOf(150, 512, 1024, 2048, 5120, 10240)
+
+private fun streamCacheLabel(megabytes: Int): String =
+    if (megabytes < 1024) "$megabytes MB" else "${megabytes / 1024} GB"
 
 private fun selectedServiceLabel(selectedService: String, context: Context): String {
     val matching = StreamingServiceOptions.defaults.firstOrNull { it.id == selectedService }

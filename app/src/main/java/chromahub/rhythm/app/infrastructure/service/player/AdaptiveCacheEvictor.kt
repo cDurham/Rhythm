@@ -5,13 +5,12 @@
 
 package chromahub.rhythm.app.infrastructure.service.player
 
-import android.os.StatFs
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import java.io.File
+import java.util.TreeSet
 
 /**
  * Computes safe disk-cache budgets dynamically against remaining storage headroom,
@@ -36,49 +35,64 @@ object CacheStoragePolicy {
             minOf(MIN_FLOOR_CACHE_BYTES, usableSpaceBytes / 4L).coerceAtLeast(4L * 1024L * 1024L)
         )
     }
+
+    /**
+     * Budget for a cache that may grow large: [configuredMaxBytes], but less if the cache would
+     * leave under [LOW_STORAGE_THRESHOLD_BYTES] free. Space the cache already uses counts as its own.
+     */
+    fun computeLargeCacheBytes(usableSpaceBytes: Long, cacheSizeBytes: Long, configuredMaxBytes: Long): Long =
+        minOf(configuredMaxBytes, cacheSizeBytes + usableSpaceBytes - LOW_STORAGE_THRESHOLD_BYTES)
+            .coerceAtLeast(computeMaxCacheBytes(usableSpaceBytes, minOf(configuredMaxBytes, DEFAULT_MAX_CACHE_BYTES)))
 }
 
 /**
- * Storage-aware ExoPlayer [CacheEvictor] wrapping [LeastRecentlyUsedCacheEvictor] and re-evaluating
- * device free headroom whenever new media segments are written.
+ * Evicts the least recently used audio first. The limit is read again on every write, so it follows
+ * the user's setting and the free space on the device.
  */
 @UnstableApi
 class AdaptiveCacheEvictor(
-    private val cacheDir: File,
-    private val configuredMaxBytes: Long = CacheStoragePolicy.DEFAULT_MAX_CACHE_BYTES
+    private val usableSpaceBytes: () -> Long,
+    private val configuredMaxBytes: () -> Long
 ) : CacheEvictor {
 
-    private fun currentLimitBytes(): Long {
-        val usable = runCatching { StatFs(cacheDir.absolutePath).availableBytes }.getOrDefault(CacheStoragePolicy.LOW_STORAGE_THRESHOLD_BYTES)
-        return CacheStoragePolicy.computeMaxCacheBytes(usable, configuredMaxBytes)
-    }
+    private val oldestFirst = TreeSet(compareBy<CacheSpan> { it.lastTouchTimestamp }.thenBy { it })
+    private var sizeBytes = 0L
+    private var initialized = false
 
-    @Volatile
-    private var delegate = LeastRecentlyUsedCacheEvictor(currentLimitBytes())
-
-    override fun requiresCacheSpanTouches(): Boolean = delegate.requiresCacheSpanTouches()
+    override fun requiresCacheSpanTouches(): Boolean = true
 
     override fun onCacheInitialized() {
-        delegate.onCacheInitialized()
+        initialized = true
     }
 
     override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
-        val adaptiveLimit = currentLimitBytes()
-        if (length > adaptiveLimit && adaptiveLimit < configuredMaxBytes) {
-            delegate = LeastRecentlyUsedCacheEvictor(adaptiveLimit)
-        }
-        delegate.onStartFile(cache, key, position, length)
+        if (length != C.LENGTH_UNSET.toLong()) makeRoom(cache, length)
     }
 
     override fun onSpanAdded(cache: Cache, span: CacheSpan) {
-        delegate.onSpanAdded(cache, span)
+        oldestFirst.add(span)
+        sizeBytes += span.length
+        makeRoom(cache, 0)
     }
 
     override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
-        delegate.onSpanRemoved(cache, span)
+        oldestFirst.remove(span)
+        sizeBytes -= span.length
     }
 
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        delegate.onSpanTouched(cache, oldSpan, newSpan)
+        onSpanRemoved(cache, oldSpan)
+        onSpanAdded(cache, newSpan)
     }
+
+    private fun makeRoom(cache: Cache, neededBytes: Long) {
+        // While the cache is still listing its files, sizeBytes is too low to work out the limit.
+        if (!initialized) return
+        while (oldestFirst.isNotEmpty() && sizeBytes + neededBytes > limitBytes()) {
+            cache.removeSpan(oldestFirst.first())
+        }
+    }
+
+    private fun limitBytes(): Long =
+        CacheStoragePolicy.computeLargeCacheBytes(usableSpaceBytes(), sizeBytes, configuredMaxBytes())
 }

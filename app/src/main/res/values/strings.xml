@@ -2929,6 +2929,8 @@
     </plurals>
     <string name="streaming_download_offline">Cannot download while offline</string>
     <string name="content_desc_download_all">Download all tracks for offline playback</string>
+    <string name="streaming_cache_size">Space for streamed songs</string>
+    <string name="streaming_cache_size_sheet_desc">The songs you played last stay on this phone and play with no connection. When the space is full, the oldest go first.</string>
     <string name="content_desc_cancel_download_all">Stop downloading</string>
 
     <!-- Equalizer & AutoEQ Improvements -->

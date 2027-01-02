@@ -42,6 +42,17 @@ class NetworkCacheAndSortPolicyTest {
     }
 
     @Test
+    fun cacheStoragePolicy_largeCacheLeavesRoomForThePhone() {
+        val gb = 1024L * 1024L * 1024L
+        fun limit(free: Long, used: Long) = CacheStoragePolicy.computeLargeCacheBytes(free, used, 2 * gb)
+
+        assertEquals(2 * gb, limit(free = 50 * gb, used = 0))
+        assertEquals("a full cache keeps its songs", 2 * gb, limit(free = 2 * gb, used = 2 * gb))
+        assertEquals("it shrinks when space runs low", gb, limit(free = gb, used = 2 * gb))
+        assertTrue(limit(free = gb, used = 0) in 1..CacheStoragePolicy.DEFAULT_MAX_CACHE_BYTES)
+    }
+
+    @Test
     fun naturalSortComparator_sortsNumericsAndLeadingArticlesCleanly() {
         val tracks = listOf("Track 10", "Track 2", "Track 1", "Track 02")
         val sorted = tracks.sortedWith(NaturalSortComparator.comparator { it })
