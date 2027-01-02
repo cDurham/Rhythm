@@ -1256,9 +1256,7 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
                         requireSameCurrentIndex = false
                     )
                     lastPreloadedQueueSnapshot = snapshot
-                    if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !changed) {
-                        return
-                    }
+                    if (!changed) return
                     val mediaItems = mutableListOf<MediaItem>()
                     for (i in 0 until player.mediaItemCount) {
                         mediaItems.add(player.getMediaItemAt(i))
@@ -3566,6 +3564,7 @@ notificationManager.createNotificationChannel(sleepTimerChannel)
             val currentIndex = player.currentMediaItemIndex
             if (currentIndex != C.INDEX_UNSET) {
                 preloadController.setPlayingIndex(currentIndex)
+                lastPreloadedQueueSnapshot = lastPreloadedQueueSnapshot?.copy(nextMediaItemIndex = player.nextMediaItemIndex)
             }
         }
 
