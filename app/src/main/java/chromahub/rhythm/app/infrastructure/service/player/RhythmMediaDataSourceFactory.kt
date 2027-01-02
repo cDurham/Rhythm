@@ -79,6 +79,7 @@ object RhythmMediaDataSourceFactory {
         val cacheDataSourceFactory = CacheDataSource.Factory()
             .setCache(AudioCacheManager.getCache(appContext))
             .setUpstreamDataSourceFactory(DefaultDataSource.Factory(appContext, buildUpstreamOkHttpFactory()))
+            .setCacheKeyFactory { it.key ?: StreamCacheKey.forUrl(it.uri.toString()) ?: it.uri.toString() }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val baseDataSourceFactory = DefaultDataSource.Factory(appContext, cacheDataSourceFactory)
         return ResolvingDataSource.Factory(baseDataSourceFactory, buildStreamingUrlResolver(appContext))

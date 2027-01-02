@@ -81,7 +81,7 @@ class PreloadController(
             targetPreloadStatusControl.preloadLimit = limit
 
             val appContext = context.applicationContext
-            val cache = AudioCacheManager.getCache(appContext)
+            val cache = NoRemoveCache(AudioCacheManager.getCache(appContext))
             val upstreamFactory = RhythmMediaDataSourceFactory.createResolvingUpstreamDataSourceFactory(appContext)
             val factorySupplier = RhythmMediaSourceFactorySupplier(appContext)
 
@@ -199,12 +199,17 @@ class PreloadController(
             scheme = local.uri.scheme,
             lastPathSegment = local.uri.lastPathSegment,
             existingCustomKey = local.customCacheKey
-        ) ?: return item
+        ) ?: StreamCacheKey.forUrl(local.uri.toString()) ?: return item
         if (local.customCacheKey == resolvedKey) return item
         return item.buildUpon()
             .setUri(local.uri)
             .setCustomCacheKey(resolvedKey)
             .build()
+    }
+
+    /** The preload manager removes a song when it releases it, which would drop songs already played. */
+    private class NoRemoveCache(cache: Cache) : Cache by cache {
+        override fun removeResource(key: String) = Unit
     }
 
     private class RhythmMediaSourceFactorySupplier(
