@@ -14,9 +14,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal object StreamCacheKey {
     private val subsonicAuth = setOf("t", "s", "p")
     private val jellyfinAuth = setOf("ApiKey", "api_key", "PlaySessionId")
+    private val quality = setOf("maxBitRate", "MaxStreamingBitrate")
 
     /** Returns null when [url] is not a Subsonic or Jellyfin stream. */
-    fun forUrl(url: String): String? {
+    fun forUrl(url: String): String? = keyWithout(emptySet(), url)
+
+    /** Like [forUrl], but the same for every streaming quality of a song. */
+    fun forAnyQuality(url: String): String? = keyWithout(quality, url)
+
+    private fun keyWithout(alsoIgnored: Set<String>, url: String): String? {
         val parsed = url.toHttpUrlOrNull() ?: return null
         val path = parsed.encodedPath
         val changing = when {
@@ -25,7 +31,7 @@ internal object StreamCacheKey {
             else -> return null
         }
         return parsed.newBuilder()
-            .apply { changing.forEach(::removeAllQueryParameters) }
+            .apply { (changing + alsoIgnored).forEach(::removeAllQueryParameters) }
             .build()
             .toString()
     }

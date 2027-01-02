@@ -38,6 +38,25 @@ class StreamCacheKeyTest {
     }
 
     @Test
+    fun anyQuality_isTheSameForOneSongOnly() {
+        val key = StreamCacheKey.forAnyQuality(subsonic("song1", "aaa", "111"))
+
+        assertEquals(key, StreamCacheKey.forAnyQuality(subsonic("song1", "bbb", "222", "&maxBitRate=128")))
+        assertNotEquals(key, StreamCacheKey.forAnyQuality(subsonic("song2", "aaa", "111")))
+        assertEquals(
+            StreamCacheKey.forAnyQuality(jellyfin("i1", "aaa")),
+            StreamCacheKey.forAnyQuality(jellyfin("i1", "aaa") + "&MaxStreamingBitrate=128000")
+        )
+    }
+
+    @Test
+    fun aKey_isItsOwnKey() {
+        val key = StreamCacheKey.forUrl(subsonic("song1", "aaa", "111"))!!
+
+        assertEquals(key, StreamCacheKey.forUrl(key))
+    }
+
+    @Test
     fun otherUrls_areLeftAlone() {
         assertNull(StreamCacheKey.forUrl("https://radio.example.com/live?s=1&t=2"))
         assertNull(StreamCacheKey.forUrl("content://media/external/audio/media/1"))

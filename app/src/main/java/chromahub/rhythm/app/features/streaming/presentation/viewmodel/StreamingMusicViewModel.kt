@@ -23,6 +23,7 @@ import chromahub.rhythm.app.features.streaming.di.StreamingMusicModule
 import chromahub.rhythm.app.features.streaming.domain.model.BrowseCategory
 import chromahub.rhythm.app.features.streaming.domain.model.BulkDownloadPlanner
 import chromahub.rhythm.app.features.streaming.domain.model.BulkDownloadProgress
+import chromahub.rhythm.app.features.streaming.domain.model.OfflineLibrary
 import chromahub.rhythm.app.features.streaming.domain.model.StreamingAlbum
 import chromahub.rhythm.app.features.streaming.domain.model.StreamingArtist
 import chromahub.rhythm.app.features.streaming.domain.model.StreamingFolderContents
@@ -125,22 +126,25 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
     fun switchToDownloadedMode() {
         _isAuthenticated.value = false
         notificationManager.cancelSyncNotification()
-        val downloaded = _downloadedSongs.value
-        val downloadedAlb = if (_downloadedAlbums.value.isNotEmpty()) _downloadedAlbums.value else deriveAlbumsFromSongs(downloaded, limit = 500)
-        val downloadedArt = if (_downloadedArtists.value.isNotEmpty()) _downloadedArtists.value else deriveArtistsFromSongs(downloaded, limit = 500)
-        
-        _downloadedSongs.value = downloaded
-        _downloadedAlbums.value = downloadedAlb
-        _downloadedArtists.value = downloadedArt
-        _allSongs.value = downloaded
-        _savedAlbums.value = downloadedAlb
-        _newReleases.value = downloadedAlb
-        _followedArtists.value = downloadedArt
-        _recommendations.value = downloaded.shuffled().take(24)
         _savedPlaylists.value = emptyList()
         _likedSongs.value = emptyList()
         _isLoading.value = false
         _syncProgress.value = StreamingSyncProgress(isSyncing = false, stage = StreamingSyncStage.Idle)
+        showingOfflineLibrary = true
+        viewModelScope.launch {
+            val library = offlineLibraryOf(repository.getOfflineSongs())
+            if (!showingOfflineLibrary) return@launch
+            _offlineLibrary.value = library
+            _allSongs.value = library.songs
+            _savedAlbums.value = library.albums
+            _newReleases.value = library.albums
+            _followedArtists.value = library.artists
+            _recommendations.value = library.songs.shuffled().take(24)
+        }
+    }
+
+    private suspend fun offlineLibraryOf(songs: List<StreamingSong>) = withContext(Dispatchers.Default) {
+        OfflineLibrary(songs, deriveAlbumsFromSongs(songs, limit = 500), deriveArtistsFromSongs(songs, limit = 500))
     }
 
     private fun registerNetworkCallback() {
@@ -186,12 +190,15 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
 
                 override fun onLost(network: Network) {
                     networkAvailableJob?.cancel()
-                    if (NetworkUtils.isNetworkAvailable(getApplication())) {
-                        return
+                    networkLostJob?.cancel()
+                    networkLostJob = viewModelScope.launch {
+                        // Right after the loss Android can still report the lost network as active.
+                        delay(1000)
+                        if (NetworkUtils.isNetworkAvailable(getApplication())) return@launch
+                        _isOnline.value = false
+                        updateOnlineStatus(false)
+                        switchToDownloadedMode()
                     }
-                    _isOnline.value = false
-                    updateOnlineStatus(false)
-                    switchToDownloadedMode()
                 }
             }
             networkCallback = callback
@@ -286,6 +293,11 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
     private val _downloadedArtists = MutableStateFlow<List<StreamingArtist>>(emptyList())
     val downloadedArtists: StateFlow<List<StreamingArtist>> = _downloadedArtists.asStateFlow()
 
+    /** What the library shows while the server is out of reach. */
+    private val _offlineLibrary = MutableStateFlow(OfflineLibrary())
+    val offlineLibrary: StateFlow<OfflineLibrary> = _offlineLibrary.asStateFlow()
+    private var showingOfflineLibrary = false
+
     private val _downloadingSongIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingSongIds: StateFlow<Set<String>> = _downloadingSongIds.asStateFlow()
 
@@ -356,6 +368,10 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
                 _downloadedSongs.value = downloaded
                 _downloadedAlbums.value = deriveAlbumsFromSongs(downloaded, limit = 500)
                 _downloadedArtists.value = deriveArtistsFromSongs(downloaded, limit = 500)
+                if (!showingOfflineLibrary) {
+                    _offlineLibrary.value =
+                        OfflineLibrary(downloaded, _downloadedAlbums.value, _downloadedArtists.value)
+                }
             }
         }
         viewModelScope.launch {
@@ -1211,22 +1227,28 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
      * Play a specific queue and start index.
      */
     fun playQueue(queue: List<StreamingSong>, startIndex: Int = 0, shuffle: Boolean = false, pinStartIndex: Boolean = false) {
-        val playableQueue = queue.filter { it.isPlayable }
-        if (playableQueue.isEmpty()) {
+        val requestedQueue = queue.filter { it.isPlayable }
+        if (requestedQueue.isEmpty()) {
             showToast("No playable tracks available")
             return
         }
 
         viewModelScope.launch {
-            val safeStartIndex = startIndex.coerceIn(0, playableQueue.lastIndex)
-            val selectedTargetSong = playableQueue[safeStartIndex]
-            val isTargetDownloaded = isSongDownloaded(selectedTargetSong.id)
-
+            val selectedTargetSong = requestedQueue[startIndex.coerceIn(0, requestedQueue.lastIndex)]
             val isOffline = !_isOnline.value || !NetworkUtils.isNetworkAvailable(getApplication()) || appSettings.offlineMode.value
+            val offlineUrls = if (isOffline || showingOfflineLibrary) {
+                repository.getOfflineSongs().associate { it.id to it.streamingUrl }
+            } else {
+                emptyMap()
+            }
+            val isTargetDownloaded = isSongDownloaded(selectedTargetSong.id) || selectedTargetSong.id in offlineUrls
             if (isOffline && !isTargetDownloaded) {
                 showToast(if (appSettings.offlineMode.value) "Offline mode: Song is not downloaded" else "Device is offline: Song is not downloaded")
                 return@launch
             }
+            // Without a connection the queue holds only what can play, so it never stops on a gap.
+            val playableQueue = if (isOffline) requestedQueue.filter { it.id in offlineUrls } else requestedQueue
+            val safeStartIndex = playableQueue.indexOfFirst { it === selectedTargetSong }
 
             val normalizedServiceId = normalizeServiceId(appSettings.streamingService.value)
             val sessionMarkedConnected = serviceSessionRepository.isConnected(normalizedServiceId)
@@ -1266,7 +1288,8 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
                             cachedUrl.startsWith("https://", ignoreCase = true)
                     !isNetworkUrl || !song.id.contains("::")
                 }
-                val resolvedUrl = repository.getStreamingUrl(song.id)
+                val resolvedUrl = offlineUrls[song.id]
+                    ?: repository.getStreamingUrl(song.id)
                     ?: fallbackUrl
 
                 if (resolvedUrl.isNullOrBlank()) {
@@ -1324,7 +1347,7 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
         }
 
         // 2. Check downloaded songs matching this album (by albumId or by title and artist)
-        val downloadedMatches = _downloadedSongs.value.filter { song ->
+        val downloadedMatches = songsOnDevice().filter { song ->
             (song.albumId != null && song.albumId == album.id) ||
             (song.album.equals(album.title, ignoreCase = true) &&
                 (album.artist.isBlank() || song.artist.equals(album.artist, ignoreCase = true)))
@@ -1383,7 +1406,7 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
         val separatorDelimiters = appSettings.artistSeparatorDelimiters.value.ifBlank { AppSettings.DEFAULT_ARTIST_SEPARATOR_DELIMITERS }
 
         // Check downloaded songs matching this artist
-        val downloadedMatches = _downloadedSongs.value.filter { song ->
+        val downloadedMatches = songsOnDevice().filter { song ->
             when {
                 normalizedHint.isNotBlank() -> song.artist.equals(normalizedHint, ignoreCase = true) ||
                     ArtistSeparator.splitArtistNames(song.artist, delimiters = separatorDelimiters, enabled = separatorEnabled).any { it.equals(normalizedHint, ignoreCase = true) }
@@ -1814,6 +1837,9 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
     fun isSongDownloaded(songId: String): Boolean {
         return _downloadedSongs.value.any { it.id == songId }
     }
+
+    private fun songsOnDevice(): List<StreamingSong> =
+        if (showingOfflineLibrary) _offlineLibrary.value.songs else _downloadedSongs.value
 
     /**
      * Check if a song is currently downloading.
@@ -2303,6 +2329,7 @@ class StreamingMusicViewModel(application: Application) : AndroidViewModel(appli
 
         if (connected) {
             lastSuccessfulAuthTimestamp = System.currentTimeMillis()
+            showingOfflineLibrary = false
             _isAuthenticated.value = true
             _requiresLocalNetworkPermission.value = false
             _streamingConfig.value = _streamingConfig.value.copy(

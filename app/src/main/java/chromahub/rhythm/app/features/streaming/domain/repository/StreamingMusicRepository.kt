@@ -252,6 +252,12 @@ interface StreamingMusicRepository : MusicRepository {
      * Get all downloaded songs.
      */
     fun getDownloadedSongs(): Flow<List<StreamingSong>>
+
+    /**
+     * Get the songs that play with no connection: downloads, and library songs that are still
+     * complete in the stream cache.
+     */
+    suspend fun getOfflineSongs(): List<StreamingSong>
     
     /**
      * Get random songs from the service.

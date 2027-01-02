@@ -31,6 +31,8 @@ import chromahub.rhythm.app.features.streaming.domain.model.StreamingPlaylist
 import chromahub.rhythm.app.features.streaming.domain.model.StreamingServiceId
 import chromahub.rhythm.app.features.streaming.domain.model.StreamingSong
 import chromahub.rhythm.app.features.streaming.domain.repository.StreamingMusicRepository
+import chromahub.rhythm.app.infrastructure.service.player.AudioCacheManager
+import chromahub.rhythm.app.infrastructure.service.player.StreamCacheKey
 import chromahub.rhythm.app.shared.data.model.AppSettings
 import chromahub.rhythm.app.shared.data.model.LyricsData
 import chromahub.rhythm.app.network.NetworkClient
@@ -1385,6 +1387,19 @@ class StreamingMusicRepositoryImpl(
     }
 
     override fun getDownloadedSongs(): Flow<List<StreamingSong>> = downloadedSongsFlow.asStateFlow()
+
+    override suspend fun getOfflineSongs(): List<StreamingSong> = withContext(Dispatchers.IO) {
+        initialCatalogLoad.await()
+        val downloaded = downloadedSongsFlow.value
+        val cachedStreams = AudioCacheManager.getCompleteStreams(context)
+        if (cachedStreams.isEmpty()) return@withContext downloaded
+        val cached = (songsFlow.value.filterIsInstance<StreamingSong>() + likedSongsFlow.value).mapNotNull { song ->
+            song.streamingUrl?.let(StreamCacheKey::forAnyQuality)
+                ?.let(cachedStreams::get)
+                ?.let { song.copy(streamingUrl = it) }
+        }
+        (downloaded + cached).distinctBy { it.id }
+    }
 
     override suspend fun getRandomSongs(limit: Int): List<StreamingSong> {
         if (appSettings.offlineMode.value) {
